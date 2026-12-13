@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@layer base {
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: var(--font-urbanist), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Print mode: isolate the shipping label cleanly when printing from the admin panel */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #pixel-shipping-label,
+  #pixel-shipping-label * {
+    visibility: visible !important;
+  }
+  #pixel-shipping-label {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 105mm !important;
+    min-height: 148mm !important;
+    margin: 0 auto !important;
+    padding: 12px !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+    border: 1.5px solid #111111 !important;
+    border-radius: 0 !important;
+    z-index: 99999 !important;
+  }
+}

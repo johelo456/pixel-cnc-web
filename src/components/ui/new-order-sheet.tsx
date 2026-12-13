@@ -1,0 +1,502 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Plus, Trash2, X } from "lucide-react";
+import {
+  CARRIERS,
+  PAYMENTS,
+  cop,
+  initialsOf,
+  unitPriceFor,
+  type CatalogProduct,
+  type CustomerProfile,
+  type DeliveryType,
+  type Order,
+  type OrderLine,
+  type ProductCategory,
+} from "@/lib/pixel-cnc-data";
+
+const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+
+interface NewOrderSheetProps {
+  open: boolean;
+  onClose: () => void;
+  products: CatalogProduct[];
+  customers: CustomerProfile[];
+  prefillCustomer?: CustomerProfile | null;
+  nextOrderNumber: number;
+  defaultCarrier: string;
+  onCreate: (order: Order, newCustomer?: CustomerProfile) => void;
+}
+
+interface DraftLine {
+  productId: string; // "" for custom item
+  customName: string;
+  category: ProductCategory;
+  qty: number;
+  unitPrice: number;
+  customNote: string;
+  hue: number;
+}
+
+export function NewOrderSheet({
+  open,
+  onClose,
+  products,
+  customers,
+  prefillCustomer,
+  nextOrderNumber,
+  defaultCarrier,
+  onCreate,
+}: NewOrderSheetProps) {
+  const [customerId, setCustomerId] = useState<string>("new");
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [documentId, setDocumentId] = useState("");
+  const [address, setAddress] = useState("");
+  const [neighborhood, setNeighborhood] = useState("");
+  const [city, setCity] = useState("Bucaramanga");
+  const [department, setDepartment] = useState("Santander");
+
+  const [deliveryType, setDeliveryType] = useState<DeliveryType>("envio");
+  const [carrier, setCarrier] = useState(defaultCarrier);
+  const [shippingCost, setShippingCost] = useState(12000);
+  const [paymentMethod, setPaymentMethod] = useState(PAYMENTS[0] ?? "Nequi");
+  const [paymentPaid, setPaymentPaid] = useState(true);
+  const [fragile, setFragile] = useState(true);
+  const [notes, setNotes] = useState("");
+
+  const [lines, setLines] = useState<DraftLine[]>([]);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    setErr("");
+    if (prefillCustomer) {
+      setCustomerId(prefillCustomer.id);
+      setFullName(prefillCustomer.fullName);
+      setPhone(prefillCustomer.phone);
+      setDocumentId(prefillCustomer.documentId);
+      setAddress(prefillCustomer.address);
+      setNeighborhood(prefillCustomer.neighborhood);
+      setCity(prefillCustomer.city);
+      setDepartment(prefillCustomer.department);
+    } else {
+      setCustomerId("new");
+      setFullName("");
+      setPhone("");
+      setDocumentId("");
+      setAddress("");
+      setNeighborhood("");
+      setCity("Bucaramanga");
+      setDepartment("Santander");
+    }
+    setDeliveryType("envio");
+    setCarrier(defaultCarrier);
+    setShippingCost(12000);
+    setPaymentMethod("Nequi");
+    setPaymentPaid(true);
+    setFragile(true);
+    setNotes("");
+    const first = products[0];
+    setLines(
+      first
+        ? [
+            {
+              productId: first.id,
+              customName: first.name,
+              category: first.category,
+              qty: 1,
+              unitPrice: first.price,
+              customNote: "",
+              hue: first.hue,
+            },
+          ]
+        : [],
+    );
+  }, [open, prefillCustomer, defaultCarrier, products]);
+
+  const pickExistingCustomer = (id: string) => {
+    setCustomerId(id);
+    const c = customers.find((x) => x.id === id);
+    if (c) {
+      setFullName(c.fullName);
+      setPhone(c.phone);
+      setDocumentId(c.documentId);
+      setAddress(c.address);
+      setNeighborhood(c.neighborhood);
+      setCity(c.city);
+      setDepartment(c.department);
+    } else {
+      setFullName("");
+      setPhone("");
+      setDocumentId("");
+      setAddress("");
+      setNeighborhood("");
+    }
+  };
+
+  const updateLine = (idx: number, patch: Partial<DraftLine>) => {
+    setLines((prev) =>
+      prev.map((ln, i) => {
+        if (i !== idx) return ln;
+        const next = { ...ln, ...patch };
+        if (patch.productId !== undefined && patch.productId !== "") {
+          const p = products.find((x) => x.id === patch.productId);
+          if (p) {
+            next.customName = p.name;
+            next.category = p.category;
+            next.hue = p.hue;
+            next.unitPrice = unitPriceFor(p, next.qty);
+          }
+        } else if (patch.qty !== undefined && next.productId) {
+          const p = products.find((x) => x.id === next.productId);
+          if (p && !p.customQuote) {
+            next.unitPrice = unitPriceFor(p, next.qty);
+          }
+        }
+        return next;
+      }),
+    );
+  };
+
+  const addLine = () => {
+    const first = products[0];
+    setLines((prev) => [
+      ...prev,
+      {
+        productId: first?.id ?? "",
+        customName: first?.name ?? "Diseño personalizado CNC",
+        category: first?.category ?? "Letreros",
+        qty: 1,
+        unitPrice: first?.price ?? 15000,
+        customNote: "",
+        hue: first?.hue ?? 200,
+      },
+    ]);
+  };
+
+  const subtotal = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+  const total = subtotal + (deliveryType === "envio" ? shippingCost : 0);
+
+  const handleSubmit = () => {
+    if (!fullName.trim()) {
+      setErr("Ingresa el nombre del cliente.");
+      return;
+    }
+    if (!phone.trim()) {
+      setErr("Ingresa el teléfono del cliente para contacto o envío.");
+      return;
+    }
+    if (deliveryType === "envio" && !address.trim()) {
+      setErr("Ingresa la dirección para poder generar la etiqueta de envío.");
+      return;
+    }
+    if (!lines.length || lines.some((l) => !l.customName.trim() || l.qty < 1)) {
+      setErr("Agrega al menos un producto válido.");
+      return;
+    }
+
+    const hue = (fullName.charCodeAt(0) * 37 + nextOrderNumber * 19) % 360;
+    const isNewCust = customerId === "new";
+    const finalCustId = isNewCust ? `c-${Date.now().toString(36)}` : customerId;
+    const newCustomer: CustomerProfile | undefined = isNewCust
+      ? {
+          id: finalCustId,
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          documentId: documentId.trim(),
+          address: address.trim() || "Recoge en taller",
+          neighborhood: neighborhood.trim(),
+          city: city.trim() || "Girón",
+          department: department.trim() || "Santander",
+          segment: lines.reduce((a, b) => a + b.qty, 0) >= 6 ? "Mayorista" : "Detal",
+          hue,
+        }
+      : undefined;
+
+    const orderLines: OrderLine[] = lines.map((l) => ({
+      productId: l.productId || undefined,
+      name: l.customName.trim(),
+      category: l.category,
+      qty: l.qty,
+      unitPrice: l.unitPrice,
+      customNote: l.customNote.trim() || undefined,
+      hue: l.hue,
+    }));
+
+    const order: Order = {
+      id: `#PC-${nextOrderNumber}`,
+      customerId: finalCustId,
+      customerName: fullName.trim(),
+      hue,
+      channel: "manual",
+      deliveryType,
+      paymentMethod,
+      paymentPaid,
+      status: "pendiente",
+      placed: 0,
+      shippingCost: deliveryType === "envio" ? shippingCost : 0,
+      lines: orderLines,
+      shipping: {
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        documentId: documentId.trim(),
+        address: deliveryType === "envio" ? address.trim() : "Recoge en taller PIXEL CNC",
+        neighborhood: neighborhood.trim(),
+        city: city.trim() || "Girón",
+        department: department.trim() || "Santander",
+        carrier: deliveryType === "envio" ? carrier : "Recoge en taller",
+        packages: 1,
+        fragile,
+        notes: notes.trim() || undefined,
+      },
+      history: [{ status: "pendiente", ago: 0, by: "Josué (Manual)" }],
+    };
+
+    onCreate(order, newCustomer);
+    onClose();
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-[75]">
+          <motion.div
+            className="absolute inset-0 bg-[rgba(14,24,32,.32)] backdrop-blur-[6px] [.cb[data-theme=dark]_&]:bg-black/60"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+          />
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Registrar nuevo pedido"
+            className="cb-float absolute bottom-3 right-3 top-3 flex w-[min(540px,calc(100vw-24px))] flex-col overflow-hidden rounded-[28px] max-sm:inset-0 max-sm:w-full max-sm:rounded-none"
+            initial={{ x: "105%" }}
+            animate={{ x: 0 }}
+            exit={{ x: "105%" }}
+            transition={{ duration: 0.5, ease: EXPO }}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--cb-line)] px-5 py-4">
+              <div>
+                <h2 className="text-[20px] font-bold tracking-[-0.02em]">Nuevo pedido manual</h2>
+                <p className="cb-faint text-xs">Orden #PC-{nextOrderNumber} · Registro directo de taller o WhatsApp</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar"
+                className="cb-muted grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)]"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="cb-scroll grid flex-1 content-start gap-5 overflow-y-auto p-5">
+              {/* 1. Datos del cliente y envío */}
+              <section className="grid gap-3">
+                <h3 className="text-[14px] font-bold">1. Cliente y datos de envío</h3>
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Seleccionar cliente guardado o crear nuevo</span>
+                  <select
+                    className="cb-input"
+                    value={customerId}
+                    onChange={(e) => pickExistingCustomer(e.target.value)}
+                  >
+                    <option value="new">+ Cliente nuevo</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.fullName} — {c.city} ({c.phone})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Nombre completo / Empresa *</span>
+                    <input className="cb-input" placeholder="Ej: María Fernanda Ruiz" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Teléfono / WhatsApp *</span>
+                    <input className="cb-input" placeholder="Ej: 315 000 0000" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Cédula o NIT (para guía)</span>
+                    <input className="cb-input" placeholder="Ej: CC 1.098..." value={documentId} onChange={(e) => setDocumentId(e.target.value)} />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Entrega</span>
+                    <select className="cb-input" value={deliveryType} onChange={(e) => setDeliveryType(e.target.value as DeliveryType)}>
+                      <option value="envio">Envío / Domicilio (genera etiqueta)</option>
+                      <option value="taller">Recoge en taller</option>
+                    </select>
+                  </label>
+                </div>
+
+                {deliveryType === "envio" && (
+                  <div className="cb-well grid gap-2.5 rounded-2xl p-3.5 sm:grid-cols-2">
+                    <label className="grid gap-1 sm:col-span-2">
+                      <span className="cb-muted text-xs font-semibold">Dirección exacta *</span>
+                      <input className="cb-input" placeholder="Ej: Cra 33 # 52-19 Apto 401" value={address} onChange={(e) => setAddress(e.target.value)} />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Barrio</span>
+                      <input className="cb-input" placeholder="Ej: Cabecera" value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Ciudad</span>
+                      <input className="cb-input" value={city} onChange={(e) => setCity(e.target.value)} />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Departamento</span>
+                      <input className="cb-input" value={department} onChange={(e) => setDepartment(e.target.value)} />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Transportadora</span>
+                      <select className="cb-input" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
+                        {CARRIERS.filter((c) => c !== "Recoge en taller").map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Costo envío (COP)</span>
+                      <input type="number" min={0} step={500} className="cb-input" value={shippingCost} onChange={(e) => setShippingCost(Number(e.target.value) || 0)} />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 pt-5 text-[13px] font-semibold">
+                      <input type="checkbox" checked={fragile} onChange={(e) => setFragile(e.target.checked)} className="h-4 w-4 accent-[var(--cb-primary)]" />
+                      Marcar etiqueta como Frágil
+                    </label>
+                  </div>
+                )}
+              </section>
+
+              {/* 2. Productos del pedido */}
+              <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[14px] font-bold">2. Productos y personalización</h3>
+                  <button type="button" className="cb-btn cb-btn-sm" onClick={addLine}>
+                    <Plus size={14} /> Agregar ítem
+                  </button>
+                </div>
+
+                <div className="grid gap-3">
+                  {lines.map((ln, idx) => (
+                    <div key={idx} className="cb-well grid gap-2.5 rounded-2xl p-3">
+                      <div className="flex items-center gap-2">
+                        <select
+                          className="cb-input h-9 flex-1 text-[13px]"
+                          value={ln.productId}
+                          onChange={(e) => updateLine(idx, { productId: e.target.value })}
+                        >
+                          {products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({cop(p.price)}{p.wholesalePrice ? ` · ${p.minWholesale}+: ${cop(p.wholesalePrice)}` : ""})
+                            </option>
+                          ))}
+                          <option value="">Otro / Trabajo especial a medida...</option>
+                        </select>
+                        {lines.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label="Quitar producto"
+                            className="cb-muted grid h-9 w-9 flex-none place-items-center rounded-full hover:bg-[var(--cb-down-soft)] hover:text-[var(--cb-down)]"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
+
+                      {ln.productId === "" && (
+                        <input
+                          className="cb-input h-9 text-[13px]"
+                          placeholder="Nombre del trabajo especial (ej: Placa acrílica 40x30)"
+                          value={ln.customName}
+                          onChange={(e) => updateLine(idx, { customName: e.target.value })}
+                        />
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="grid gap-1">
+                          <span className="cb-faint text-[11px] font-semibold">Cantidad</span>
+                          <input
+                            type="number"
+                            min={1}
+                            className="cb-input h-9 text-[13px]"
+                            value={ln.qty}
+                            onChange={(e) => updateLine(idx, { qty: Math.max(1, Number(e.target.value) || 1) })}
+                          />
+                        </label>
+                        <label className="grid gap-1">
+                          <span className="cb-faint text-[11px] font-semibold">Precio unitario (COP)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            className="cb-input h-9 text-[13px]"
+                            value={ln.unitPrice}
+                            onChange={(e) => updateLine(idx, { unitPrice: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                      </div>
+
+                      <input
+                        className="cb-input h-9 text-[13px]"
+                        placeholder="Grabado / frase / color (ej: Corazón 'Abuela', Dorado espejo...)"
+                        value={ln.customNote}
+                        onChange={(e) => updateLine(idx, { customNote: e.target.value })}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* 3. Pago y notas */}
+              <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-4 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Método de pago</span>
+                  <select className="cb-input" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                    {PAYMENTS.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 pt-5 text-[13.5px] font-semibold">
+                  <input type="checkbox" checked={paymentPaid} onChange={(e) => setPaymentPaid(e.target.checked)} className="h-4 w-4 accent-[var(--cb-primary)]" />
+                  Pago confirmado / anticipo recibido
+                </label>
+                <label className="grid gap-1 sm:col-span-2">
+                  <span className="cb-muted text-xs font-semibold">Nota de entrega (aparece en la etiqueta)</span>
+                  <input className="cb-input" placeholder="Ej: Entregar en horario de la tarde..." value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </label>
+              </section>
+
+              {err && <p className="text-[13px] font-semibold text-[var(--cb-down)]">{err}</p>}
+            </div>
+
+            {/* Footer totals + Save */}
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--cb-line)] px-5 py-3.5">
+              <div>
+                <div className="cb-faint text-xs">Total del pedido</div>
+                <div className="text-[20px] font-bold tracking-tight">{cop(total)} COP</div>
+              </div>
+              <div className="flex gap-2">
+                <button type="button" className="cb-btn cb-btn-ghost" onClick={onClose}>
+                  Cancelar
+                </button>
+                <button type="button" className="cb-btn cb-btn-ink" onClick={handleSubmit}>
+                  <Plus size={16} /> Guardar pedido
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}

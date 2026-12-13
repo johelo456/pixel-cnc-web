@@ -1,0 +1,2723 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  AnimatePresence,
+  MotionConfig,
+  animate,
+  motion,
+  useMotionValue,
+  useMotionValueEvent,
+  useReducedMotion,
+  useTransform,
+} from "motion/react";
+import {
+  ArrowUp,
+  Bell,
+  Check,
+  Clock,
+  Download,
+  Globe,
+  Info,
+  LayoutGrid,
+  MapPin,
+  Moon,
+  Package,
+  Phone,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Settings,
+  ShoppingCart,
+  Store,
+  Sun,
+  Truck,
+  UserPlus,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  ACTIVE_MONTH_IDX,
+  CARRIERS,
+  CATALOG_PRODUCTS,
+  DAYPARTS,
+  DAYPART_SHORT,
+  DAYS,
+  DEFAULT_SENDER,
+  FLOW,
+  MONTHLY_BASE_K,
+  MONTHS,
+  ORDER_HEAT,
+  SEED_CUSTOMERS,
+  SEED_ORDERS,
+  STATUS_DOT,
+  STATUS_LABEL,
+  cop,
+  copK,
+  initialsOf,
+  isOpenOrder,
+  num,
+  orderSubtotal,
+  orderTotal,
+  orderUnits,
+  pct,
+  relTime,
+  type CatalogProduct,
+  type CustomerProfile,
+  type Order,
+  type OrderChannel,
+  type OrderStatus,
+  type ProductCategory,
+  type Scope,
+  type SenderConfig,
+} from "@/lib/pixel-cnc-data";
+import { ShippingLabelModal } from "@/components/ui/shipping-label-modal";
+import { NewOrderSheet } from "@/components/ui/new-order-sheet";
+
+export type CorbelPalette = "mono" | "pastel" | "ocean" | "sage";
+export type CorbelTheme = "light" | "dark";
+
+export interface CorbelDashboardProps {
+  storeName?: string;
+  ownerName?: string;
+  palette?: CorbelPalette;
+  theme?: CorbelTheme;
+  className?: string;
+}
+
+const STORAGE_KEY = "pixel_cnc_admin_v1";
+const YEAR = 2026;
+const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
+const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const CALM: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const fillY = (v: number, max: number) => (1 - Math.min(1, v / Math.max(1, max))) * 100;
+
+const SCOPES: { id: Scope; label: string }[] = [
+  { id: "all", label: "Todos" },
+  { id: "web", label: "Catálogo web" },
+  { id: "manual", label: "Manual / Taller" },
+];
+
+type View = "dashboard" | "orders" | "customers" | "settings";
+
+const NAV_PAGES: { id: View; label: string; icon: LucideIcon }[] = [
+  { id: "dashboard", label: "Resumen", icon: LayoutGrid },
+  { id: "orders", label: "Pedidos", icon: ShoppingCart },
+  { id: "customers", label: "Clientes", icon: Users },
+  { id: "settings", label: "Ajustes", icon: Settings },
+];
+
+const TITLES: Record<View, string> = {
+  dashboard: "Análisis de pedidos",
+  orders: "Órdenes y envíos",
+  customers: "Directorio de clientes",
+  settings: "Configuración del taller",
+};
+
+/* ── Corbel CSS Token System (Preserved faithfully) ────────────────────── */
+const STYLE = `
+.cb{
+  --cb-bg:#e6ecef;--cb-mesh-a:#bcd9f2;--cb-mesh-b:#bfe6d6;--cb-mesh-c:#f6cfc7;
+  --cb-glass:rgba(255,255,255,.5);--cb-glass-2:rgba(255,255,255,.66);--cb-glass-3:rgba(255,255,255,.86);--cb-rim:rgba(255,255,255,.82);
+  --cb-float:#fbfcfd;--cb-surface:#fbfcfd;--cb-surface-2:rgba(255,255,255,.55);
+  --cb-well:rgba(20,32,42,.06);--cb-line:rgba(20,32,42,.09);--cb-line-2:rgba(20,32,42,.16);
+  --cb-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 24px 48px -30px rgba(28,60,82,.3);
+  --cb-shadow-lift:0 1px 2px rgba(20,32,42,.05),0 14px 30px -16px rgba(28,60,82,.3);
+  --cb-shadow-pop:0 24px 60px -18px rgba(20,40,56,.34),0 2px 6px rgba(20,40,56,.08);
+  --cb-text:#14202a;--cb-muted:#4c5a65;--cb-faint:#5f6d78;
+  --cb-primary:#2a6f9a;--cb-primary-2:#8ec3ea;--cb-primary-ink:#1d5578;--cb-primary-soft:#d6e8f5;
+  --cb-pill:#14202a;--cb-on-pill:#f3f7f8;--cb-dock:#14202a;--cb-on-dock:#f3f7f8;
+  --cb-sky:#a9d2f1;--cb-mint:#a7e1ca;--cb-coral:#f6b4a3;--cb-lemon:#f1e08f;
+  --cb-ocean:#1f4d6a;--cb-oc-1:#a9d2f1;--cb-oc-2:#a7e1ca;--cb-oc-3:#f1e08f;--cb-sat:1;
+  --cb-c1:#2a6f9a;--cb-c2:#8ec3ea;--cb-c3:#2f9a7e;--cb-c4:#df7659;--cb-c5:#cf9426;
+  --cb-hatch:rgba(42,111,154,.22);--cb-hatch-bg:rgba(42,111,154,.05);
+  --cb-heat-0:#e3ebef;--cb-heat-1:#cbe1f0;--cb-heat-2:#98c5e5;--cb-heat-3:#5a9bc8;--cb-heat-4:#2a6f9a;
+  --cb-up:#22735c;--cb-up-soft:#d5eee4;--cb-down:#b1412a;--cb-down-soft:#f8e1da;
+  --cb-warn:#85580a;--cb-warn-soft:#f5ead2;--cb-sea:#1b6e78;--cb-sea-soft:#d3ecee;
+  color-scheme:light;color:var(--cb-text);background:var(--cb-bg);
+  font-family:var(--font-urbanist),'Urbanist','Segoe UI',ui-sans-serif,system-ui,-apple-system,sans-serif;
+  font-size:14px;font-weight:500;line-height:1.45;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+}
+.cb[data-theme="dark"]{
+  --cb-bg:#0c1216;--cb-mesh-a:rgba(70,140,200,.32);--cb-mesh-b:rgba(46,160,128,.24);--cb-mesh-c:rgba(230,120,95,.15);
+  --cb-glass:rgba(255,255,255,.05);--cb-glass-2:rgba(255,255,255,.085);--cb-glass-3:#1d272e;--cb-rim:rgba(255,255,255,.075);
+  --cb-float:#1a242b;--cb-surface:#172129;--cb-surface-2:rgba(255,255,255,.06);
+  --cb-well:rgba(255,255,255,.065);--cb-line:rgba(255,255,255,.085);--cb-line-2:rgba(255,255,255,.16);
+  --cb-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 24px 48px -30px rgba(0,0,0,.7);
+  --cb-shadow-lift:0 1px 2px rgba(0,0,0,.3),0 14px 32px -16px rgba(0,0,0,.75);
+  --cb-shadow-pop:0 24px 60px -18px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.08);
+  --cb-text:#e8eef1;--cb-muted:#a7b3bb;--cb-faint:#8d9aa3;
+  --cb-primary:#79b6e3;--cb-primary-2:#a9d2f1;--cb-primary-ink:#a9d2f1;--cb-primary-soft:rgba(121,182,227,.15);
+  --cb-pill:#e8eef1;--cb-on-pill:#0f171c;--cb-dock:rgba(16,24,30,.86);--cb-on-dock:#e8eef1;--cb-ocean:#24597a;
+  --cb-c1:#79b6e3;--cb-c2:#b8daf3;--cb-c3:#5fcaa8;--cb-c4:#f09a82;--cb-c5:#e7b552;
+  --cb-hatch:rgba(140,195,235,.26);--cb-hatch-bg:rgba(140,195,235,.06);
+  --cb-heat-0:#172128;--cb-heat-1:#1d3a50;--cb-heat-2:#27597b;--cb-heat-3:#3e83b4;--cb-heat-4:#8ec3ea;
+  --cb-up:#6fd3b0;--cb-up-soft:rgba(111,211,176,.13);--cb-down:#f2937c;--cb-down-soft:rgba(242,147,124,.13);
+  --cb-warn:#e8bd62;--cb-warn-soft:rgba(232,189,98,.13);--cb-sea:#6ccbd3;--cb-sea-soft:rgba(108,203,211,.13);
+  color-scheme:dark;
+}
+.cb[data-palette="mono"]{
+  --cb-bg:#efefed;--cb-mesh-a:#e1e1de;--cb-mesh-b:#f9f9f7;--cb-mesh-c:#e6e6e3;
+  --cb-glass:rgba(255,255,255,.64);--cb-glass-2:rgba(255,255,255,.78);--cb-glass-3:rgba(255,255,255,.94);--cb-rim:rgba(255,255,255,.92);
+  --cb-float:#fcfcfb;--cb-surface:#fcfcfb;
+  --cb-well:rgba(17,17,17,.06);--cb-line:rgba(17,17,17,.09);--cb-line-2:rgba(17,17,17,.17);
+  --cb-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 22px 44px -30px rgba(0,0,0,.22);
+  --cb-text:#121212;--cb-muted:#4f4f4c;--cb-faint:#636360;
+  --cb-primary:#121212;--cb-primary-2:#a3a39e;--cb-primary-ink:#121212;--cb-primary-soft:#e4e4e1;
+  --cb-pill:#121212;--cb-on-pill:#f6f6f4;--cb-dock:#121212;--cb-on-dock:#f6f6f4;
+  --cb-sky:#121212;--cb-mint:#ffffff;--cb-lemon:#e2e2de;--cb-coral:#d2d2cd;
+  --cb-ocean:#121212;--cb-oc-1:#ffffff;--cb-oc-2:#8e8e89;--cb-oc-3:#cfcfca;
+  --cb-c1:#121212;--cb-c2:#b4b4af;--cb-c3:#6a6a66;--cb-c4:#8e8e89;--cb-c5:#c8c8c3;
+  --cb-hatch:rgba(0,0,0,.16);--cb-hatch-bg:rgba(0,0,0,.035);
+  --cb-heat-0:#e8e8e5;--cb-heat-1:#d0d0cc;--cb-heat-2:#a6a6a1;--cb-heat-3:#696965;--cb-heat-4:#121212;
+  --cb-sea:#3f3f3c;--cb-sea-soft:#e4e4e1;--cb-sat:0;
+}
+.cb[data-palette="mono"][data-theme="dark"]{
+  --cb-bg:#0b0b0b;--cb-mesh-a:rgba(255,255,255,.05);--cb-mesh-b:rgba(255,255,255,.025);--cb-mesh-c:rgba(255,255,255,.035);
+  --cb-glass:rgba(255,255,255,.045);--cb-glass-2:rgba(255,255,255,.08);--cb-glass-3:#202020;--cb-rim:rgba(255,255,255,.075);
+  --cb-float:#1a1a1a;--cb-surface:#161616;
+  --cb-well:rgba(255,255,255,.065);--cb-line:rgba(255,255,255,.085);--cb-line-2:rgba(255,255,255,.16);
+  --cb-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 24px 48px -30px rgba(0,0,0,.8);
+  --cb-text:#ededeb;--cb-muted:#a9a9a5;--cb-faint:#8e8e8a;
+  --cb-primary:#ededeb;--cb-primary-2:#6c6c68;--cb-primary-ink:#ffffff;--cb-primary-soft:rgba(255,255,255,.1);
+  --cb-pill:#ededeb;--cb-on-pill:#111111;--cb-dock:rgba(22,22,22,.88);--cb-on-dock:#ededeb;
+  --cb-sky:#f0f0ee;--cb-mint:#d6d6d2;--cb-lemon:#c2c2bd;--cb-coral:#ababa6;--cb-ocean:#222222;
+  --cb-c1:#ededeb;--cb-c2:#6c6c68;--cb-c3:#a9a9a5;--cb-c4:#8e8e8a;--cb-c5:#c4c4bf;
+  --cb-hatch:rgba(255,255,255,.2);--cb-hatch-bg:rgba(255,255,255,.04);
+  --cb-heat-0:#1a1a1a;--cb-heat-1:#2e2e2e;--cb-heat-2:#4c4c4a;--cb-heat-3:#8a8a86;--cb-heat-4:#ededeb;
+  --cb-sea:#c4c4bf;--cb-sea-soft:rgba(255,255,255,.1);
+}
+.cb[data-palette="ocean"]{
+  --cb-bg:#e4ebf0;--cb-mesh-a:#b4d3ef;--cb-mesh-b:#b6e2e6;--cb-mesh-c:#cfe0f3;
+  --cb-sky:#9fcbef;--cb-mint:#9fdce0;--cb-lemon:#cfe3f5;--cb-coral:#8fc6d6;
+  --cb-ocean:#173f5f;--cb-oc-1:#9fcbef;--cb-oc-2:#9fdce0;--cb-oc-3:#ffffff;
+}
+.cb[data-palette="ocean"][data-theme="dark"]{
+  --cb-bg:#0a1118;--cb-mesh-a:rgba(60,130,200,.34);--cb-mesh-b:rgba(40,160,170,.24);--cb-mesh-c:rgba(90,140,210,.16);
+  --cb-ocean:#1e4c70;
+}
+.cb[data-palette="sage"]{
+  --cb-bg:#e9ebe4;--cb-mesh-a:#cfe3c8;--cb-mesh-b:#e6e2c6;--cb-mesh-c:#c9e2d6;
+  --cb-primary:#2f6b4f;--cb-primary-2:#9ccdb2;--cb-primary-ink:#245640;--cb-primary-soft:#dcede3;
+  --cb-sky:#bfe0c4;--cb-mint:#a9dcc6;--cb-lemon:#ece2a8;--cb-coral:#e9c9a7;
+  --cb-ocean:#234a3a;--cb-oc-1:#bfe0c4;--cb-oc-2:#ece2a8;--cb-oc-3:#ffffff;
+  --cb-c1:#2f6b4f;--cb-c2:#9ccdb2;--cb-c3:#5c9a3e;--cb-c4:#d0864f;--cb-c5:#c79a2a;
+  --cb-hatch:rgba(47,107,79,.22);--cb-hatch-bg:rgba(47,107,79,.05);
+  --cb-heat-0:#e5ebe3;--cb-heat-1:#cfe5d6;--cb-heat-2:#9fcbb0;--cb-heat-3:#5f9e7c;--cb-heat-4:#2f6b4f;
+}
+.cb[data-palette="sage"][data-theme="dark"]{
+  --cb-bg:#0c120f;--cb-mesh-a:rgba(80,160,110,.28);--cb-mesh-b:rgba(200,180,90,.14);--cb-mesh-c:rgba(60,150,130,.2);
+  --cb-primary:#8fd1ad;--cb-primary-2:#b9e3c8;--cb-primary-ink:#b9e3c8;--cb-primary-soft:rgba(143,209,173,.15);--cb-ocean:#2a5845;
+  --cb-c1:#8fd1ad;--cb-c2:#c9e8d3;--cb-c3:#a6d36f;--cb-c4:#f0a576;--cb-c5:#e7c159;
+  --cb-hatch:rgba(150,215,175,.26);--cb-hatch-bg:rgba(150,215,175,.06);
+  --cb-heat-0:#151d18;--cb-heat-1:#1d3a2b;--cb-heat-2:#295c43;--cb-heat-3:#3f8d64;--cb-heat-4:#8fd1ad;
+}
+@layer components{
+.cb *,.cb *::before,.cb *::after{box-sizing:border-box}
+.cb button{cursor:pointer}
+.cb :focus-visible{outline:2px solid var(--cb-text);outline-offset:2px}
+.cb ::selection{background:var(--cb-sky);color:#14202a}
+.cb-muted{color:var(--cb-muted)}.cb-faint{color:var(--cb-faint)}
+.cb-pane{position:relative;min-width:0;border-radius:22px;background:var(--cb-glass);box-shadow:inset 0 0 0 1px var(--cb-rim),var(--cb-shadow)}
+.cb-float{background:var(--cb-float);box-shadow:var(--cb-shadow-pop),inset 0 0 0 1px var(--cb-line)}
+.cb-well{background:var(--cb-well)}
+.cb-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:40px;padding:0 16px;border-radius:999px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);font-weight:600;font-size:13.5px;white-space:nowrap;transition:background-color .2s,color .2s}
+.cb-btn:hover{background:var(--cb-glass-3)}
+.cb-btn-ink{background:var(--cb-pill);color:var(--cb-on-pill);box-shadow:none}
+.cb-btn-ink:hover{background:color-mix(in srgb,var(--cb-pill) 84%,var(--cb-primary))}
+.cb-btn-ghost{background:transparent;box-shadow:none;color:var(--cb-muted)}
+.cb-btn-ghost:hover{background:var(--cb-well);color:var(--cb-text)}
+.cb-btn-sm{height:34px;padding:0 13px;font-size:12.5px}
+.cb-input{width:100%;height:40px;padding:0 14px;border:0;border-radius:14px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;transition:box-shadow .2s}
+.cb-input::placeholder{color:var(--cb-faint)}
+.cb-input:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--cb-text)}
+.cb-av{display:inline-grid;place-items:center;flex:none;border-radius:50%;font-weight:700;letter-spacing:.02em;
+  background:hsl(var(--h) calc(62% * var(--cb-sat)) 88%);color:hsl(var(--h) calc(45% * var(--cb-sat)) 24%)}
+.cb[data-theme="dark"] .cb-av{background:hsl(var(--h) calc(32% * var(--cb-sat)) 28%);color:hsl(var(--h) calc(80% * var(--cb-sat)) 88%)}
+.cb-thumb{display:inline-grid;place-items:center;flex:none;font-weight:700;
+  background:hsl(var(--h) calc(52% * var(--cb-sat)) 85%);color:hsl(var(--h) calc(42% * var(--cb-sat)) 24%)}
+.cb[data-theme="dark"] .cb-thumb{background:hsl(var(--h) calc(30% * var(--cb-sat)) 28%);color:hsl(var(--h) calc(75% * var(--cb-sat)) 88%)}
+.cb-delta{display:inline-flex;align-items:center;gap:2px;height:20px;padding:0 7px 0 5px;border-radius:999px;background:var(--cb-up-soft);color:var(--cb-up);font-size:11px;font-weight:700}
+.cb-delta.is-down{background:var(--cb-down-soft);color:var(--cb-down)}
+.cb-delta.is-down svg{transform:rotate(180deg)}
+.cb-tile{
+  --cb-text:#14202a;--cb-muted:rgba(20,32,42,.76);--cb-faint:rgba(20,32,42,.7);
+  --cb-well:rgba(20,32,42,.08);--cb-line:rgba(20,32,42,.12);--cb-line-2:rgba(20,32,42,.2);
+  --cb-surface:rgba(255,255,255,.7);--cb-up:#1b5e4a;--cb-up-soft:rgba(255,255,255,.55);--cb-down:#8f3220;--cb-down-soft:rgba(255,255,255,.55);
+  --cb-primary:#14202a;--cb-primary-ink:#14202a;--cb-c1:#14202a;--cb-c2:rgba(20,32,42,.32);--cb-c3:#14202a;--cb-rim:rgba(255,255,255,.4);
+  color:var(--cb-text);border-radius:22px;
+}
+.cb-sky{background:var(--cb-sky)}.cb-mint{background:var(--cb-mint)}.cb-lemon{background:var(--cb-lemon)}.cb-coral{background:var(--cb-coral)}
+.cb-ocean,.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-sky{
+  --cb-text:#f3f7f8;--cb-muted:rgba(243,247,248,.78);--cb-faint:rgba(243,247,248,.7);
+  --cb-well:rgba(255,255,255,.12);--cb-line:rgba(255,255,255,.14);--cb-line-2:rgba(255,255,255,.24);
+  --cb-surface:var(--cb-ocean);--cb-up:#8fe3c4;--cb-up-soft:rgba(143,227,196,.16);--cb-down:#ffb3a1;--cb-down-soft:rgba(255,179,161,.16);
+  --cb-primary:#f3f7f8;--cb-primary-ink:#f3f7f8;--cb-c1:var(--cb-oc-1);--cb-c2:var(--cb-oc-2);--cb-c4:var(--cb-oc-3);--cb-rim:rgba(255,255,255,.1);
+  color:var(--cb-text);
+}
+.cb-ocean{background:var(--cb-ocean);border-radius:22px}
+.cb-hatch{background:repeating-linear-gradient(-45deg,var(--cb-hatch) 0 2px,transparent 2px 7px),var(--cb-hatch-bg)}
+.cb-hatch-fc{border:1.5px dashed color-mix(in srgb,var(--cb-primary) 50%,transparent);background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--cb-hatch) 55%,transparent) 0 2px,transparent 2px 7px)}
+.cb-lens{background:linear-gradient(180deg,var(--cb-primary-2),var(--cb-primary) 40%,var(--cb-primary-ink));box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.cb-lens.is-fc{background:repeating-linear-gradient(-45deg,rgba(255,255,255,.28) 0 2px,transparent 2px 7px),linear-gradient(180deg,var(--cb-primary-2),var(--cb-primary))}
+.cb-tip{background:var(--cb-pill);color:var(--cb-on-pill);box-shadow:var(--cb-shadow-pop)}
+.cb-tip .is-up{color:#5ee6b4}.cb-tip .is-down{color:#ff9ea2}
+.cb[data-theme="dark"] .cb-tip .is-up{color:#08775a}.cb[data-theme="dark"] .cb-tip .is-down{color:#c22d34}
+.cb-mesh i{position:absolute;border-radius:50%;filter:blur(60px);opacity:.95}
+.cb-mesh i:nth-child(1){width:62vmax;height:62vmax;left:-18vmax;top:-24vmax;background:radial-gradient(closest-side,var(--cb-mesh-a),transparent);animation:cb-drift-a 26s ease-in-out infinite alternate}
+.cb-mesh i:nth-child(2){width:70vmax;height:70vmax;right:-24vmax;bottom:-30vmax;background:radial-gradient(closest-side,var(--cb-mesh-b),transparent);animation:cb-drift-b 32s ease-in-out infinite alternate}
+.cb-mesh i:nth-child(3){width:46vmax;height:46vmax;right:8vmax;top:-16vmax;background:radial-gradient(closest-side,var(--cb-mesh-c),transparent);animation:cb-drift-c 22s ease-in-out infinite alternate}
+@keyframes cb-drift-a{to{transform:translate3d(8vmax,6vmax,0) scale(1.08)}}
+@keyframes cb-drift-b{to{transform:translate3d(-7vmax,-5vmax,0) scale(1.1)}}
+@keyframes cb-drift-c{to{transform:translate3d(-6vmax,7vmax,0) scale(.92)}}
+.cb-ping::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1.5px solid currentColor;opacity:0;animation:cb-ping 2.2s cubic-bezier(.2,.6,.3,1) infinite}
+@keyframes cb-ping{0%{transform:scale(.4);opacity:.9}80%,100%{transform:scale(1.5);opacity:0}}
+.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.74;transition:opacity .2s,background-color .2s}
+.cb-dock-btn:hover,.cb-dock-btn:focus-visible,.cb-dock-btn[aria-current="page"],.cb-dock-btn[aria-expanded="true"]{opacity:1;background:rgba(255,255,255,.13)}
+.cb-dock-btn:focus-visible{outline-color:var(--cb-on-dock)}
+.cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
+.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[aria-current="page"]::after{background:#fff}
+.cb-tipr{position:absolute;left:calc(100% + 14px);top:50%;translate:0 -50%;padding:6px 10px;border-radius:10px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);font-size:12.5px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
+.cb-dock-btn:hover .cb-tipr,.cb-dock-btn:focus-visible .cb-tipr{opacity:1}
+@media (max-width:1023.98px){
+  .cb-dock-btn[aria-current="page"]::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}
+  .cb-tipr{display:none}
+}
+.cb-scroll{scrollbar-width:thin;scrollbar-color:var(--cb-line-2) transparent}
+.cb-noscroll{scrollbar-width:none}.cb-noscroll::-webkit-scrollbar{display:none}
+.cb-row{transition:background-color .15s}
+.cb-row:hover{background:var(--cb-surface-2)}
+@media (prefers-reduced-motion:reduce){.cb-mesh i,.cb-ping::after{animation:none}}
+}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+`;
+
+/* ── Shared Corbel UI Primitives ───────────────────────────────────────── */
+function Avatar({ initials, hue, size = 34 }: { initials: string; hue: number; size?: number }) {
+  return (
+    <span
+      className="cb-av"
+      style={{ ["--h" as string]: String(hue), width: size, height: size, fontSize: size <= 28 ? 11 : 12 } as CSSProperties}
+      aria-hidden="true"
+    >
+      {initials}
+    </span>
+  );
+}
+
+function Count({
+  value,
+  format,
+  duration = 1.1,
+  delay = 0,
+  className,
+}: {
+  value: number;
+  format: (n: number) => string;
+  duration?: number;
+  delay?: number;
+  className?: string;
+}) {
+  const reduce = useReducedMotion();
+  const mv = useMotionValue(0);
+  const text = useTransform(mv, (v) => format(v));
+  useEffect(() => {
+    if (reduce) {
+      mv.set(value);
+      return;
+    }
+    const c = animate(mv, value, { duration, delay, ease: [0.33, 1, 0.68, 1] });
+    return () => c.stop();
+  }, [value, duration, delay, reduce, mv]);
+  return <motion.span className={className}>{text}</motion.span>;
+}
+
+function Delta({ v }: { v: number }) {
+  const down = v < 0;
+  return (
+    <span className={`cb-delta ${down ? "is-down" : ""}`}>
+      <ArrowUp size={12} strokeWidth={2.4} aria-hidden="true" />
+      {Math.abs(v * 100).toFixed(1)}%
+    </span>
+  );
+}
+
+function InfoDot({ text }: { text: string }) {
+  return (
+    <span className="cb-faint inline-grid place-items-center rounded-full" tabIndex={0} role="note" aria-label={text} title={text}>
+      <Info size={14} aria-hidden="true" />
+    </span>
+  );
+}
+
+function Segmented<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  small = false,
+  tabs = false,
+  counts,
+}: {
+  items: { id: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+  label: string;
+  small?: boolean;
+  tabs?: boolean;
+  counts?: Partial<Record<T, number>>;
+}) {
+  const i = Math.max(0, items.findIndex((x) => x.id === value));
+  return (
+    <div role={tabs ? "tablist" : "group"} aria-label={label} className="cb-well relative inline-grid auto-cols-fr grid-flow-col rounded-full p-[3px]">
+      <span
+        className="pointer-events-none absolute inset-y-[3px] left-[3px]"
+        style={{ width: `calc((100% - 6px) / ${items.length})` }}
+        aria-hidden="true"
+      >
+        <motion.span
+          className="block h-full rounded-full bg-[var(--cb-glass-3)] shadow-[0_2px_8px_rgba(20,40,56,.1)] [.cb[data-theme=dark]_&]:bg-white/15"
+          initial={false}
+          animate={{ x: `${i * 100}%` }}
+          transition={{ duration: 0.45, ease: EXPO }}
+        />
+      </span>
+      {items.map((it) => {
+        const on = it.id === value;
+        const n = counts?.[it.id];
+        return (
+          <button
+            key={it.id}
+            type="button"
+            role={tabs ? "tab" : undefined}
+            aria-selected={tabs ? on : undefined}
+            onClick={() => onChange(it.id)}
+            className={`relative z-[1] inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-semibold transition-colors ${small ? "h-7 px-[11px] text-xs" : "h-8 px-3.5 text-[12.5px]"} ${on ? "" : "cb-muted hover:text-[var(--cb-text)]"}`}
+          >
+            {it.label}
+            {n !== undefined && (
+              <span
+                className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-semibold leading-[18px] ${
+                  on ? "bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]" : "cb-well cb-faint"
+                }`}
+              >
+                {n}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PillTabs<T extends string>({
+  items,
+  value,
+  onSelect,
+  label,
+}: {
+  items: { id: T; label: string; count?: number }[];
+  value: T;
+  onSelect: (v: T) => void;
+  label: string;
+}) {
+  const track = useRef<HTMLDivElement>(null);
+  const l = useMotionValue(0);
+  const r = useMotionValue(0);
+  const t = useMotionValue(0);
+  const b = useMotionValue(0);
+  const op = useMotionValue(0);
+  const clip = useTransform([l, r, t, b], ([a, c, d, e]) => `inset(${d}px ${c}px ${e}px ${a}px round 999px)`);
+  const prev = useRef<[number, number] | null>(null);
+  const reduce = useReducedMotion();
+
+  const place = useCallback(
+    (animated: boolean) => {
+      const box = track.current;
+      if (!box) return;
+      const el = box.querySelector<HTMLElement>(`[data-tab="${value}"]`);
+      if (!el || !el.offsetWidth) return;
+      const W = box.scrollWidth,
+        H = box.offsetHeight;
+      const L0 = el.offsetLeft,
+        R0 = W - (el.offsetLeft + el.offsetWidth);
+      t.set(el.offsetTop);
+      b.set(H - (el.offsetTop + el.offsetHeight));
+      const p = prev.current;
+      prev.current = [L0, R0];
+      if (!animated || reduce || !p) {
+        l.set(L0);
+        r.set(R0);
+        op.set(1);
+        return;
+      }
+      animate(op, 1, { duration: 0.2 });
+      const right = L0 > p[0];
+      animate(l, L0, { duration: right ? 0.52 : 0.34, ease: right ? IN_OUT : CALM });
+      animate(r, R0, { duration: right ? 0.34 : 0.52, ease: right ? CALM : IN_OUT });
+    },
+    [value, reduce, l, r, t, b, op],
+  );
+
+  useLayoutEffect(() => {
+    place(true);
+  }, [place]);
+
+  useEffect(() => {
+    const box = track.current;
+    if (!box) return;
+    const ro = new ResizeObserver(() => place(false));
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [place]);
+
+  const row = (copy: boolean) =>
+    items.map((it) => {
+      const on = it.id === value;
+      const inner = (
+        <>
+          {it.label}
+          {it.count ? (
+            <span
+              className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-4 ${
+                copy ? "bg-white/20 [.cb[data-theme=dark]_&]:bg-black/15" : "cb-well"
+              }`}
+            >
+              {it.count}
+            </span>
+          ) : null}
+        </>
+      );
+      const cls = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2.5 text-[13.5px] font-semibold";
+      return copy ? (
+        <span key={it.id} className={cls}>
+          {inner}
+        </span>
+      ) : (
+        <button
+          key={it.id}
+          type="button"
+          data-tab={it.id}
+          aria-current={on ? "page" : undefined}
+          onClick={() => onSelect(it.id)}
+          className={`${cls} relative z-[1] transition-colors ${on ? "" : "hover:bg-[var(--cb-well)]"}`}
+        >
+          {inner}
+        </button>
+      );
+    });
+
+  return (
+    <nav aria-label={label} className="cb-noscroll min-w-0 max-w-full overflow-x-auto rounded-full bg-[var(--cb-glass)] shadow-[inset_0_0_0_1px_var(--cb-rim)]">
+      <div ref={track} className="relative flex w-max gap-0.5 p-1">
+        {row(false)}
+        <motion.span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[2] flex gap-0.5 bg-[var(--cb-pill)] p-1 text-[var(--cb-on-pill)]"
+          style={{ clipPath: clip, opacity: op }}
+        >
+          {row(true)}
+        </motion.span>
+      </div>
+    </nav>
+  );
+}
+
+function RiseTitle({ text }: { text: string }) {
+  const words = text.split(" ");
+  let n = 0;
+  return (
+    <h1 aria-label={text} className="whitespace-nowrap text-[26px] font-semibold leading-[1.06] tracking-[-0.025em] lg:text-[clamp(26px,2.3vw,36px)]">
+      {words.map((w, wi) => (
+        <span key={`${text}-${wi}`} aria-hidden="true">
+          <span className="inline-block overflow-hidden pb-[.08em] align-top -mb-[.08em]">
+            {[...w].map((c, ci) => {
+              const d = n++ * 0.018;
+              return (
+                <motion.span key={ci} className="inline-block" initial={{ y: "110%" }} animate={{ y: 0 }} transition={{ duration: 0.72, ease: EXPO, delay: d }}>
+                  {c}
+                </motion.span>
+              );
+            })}
+          </span>
+          {wi < words.length - 1 ? " " : null}
+        </span>
+      ))}
+    </h1>
+  );
+}
+
+function Odometer({ value }: { value: number }) {
+  const s = String(value);
+  return (
+    <span className="inline-flex h-[1.3em] overflow-hidden leading-[1.3]" aria-hidden="true">
+      {[...s].map((ch, i) =>
+        /\d/.test(ch) ? (
+          <span key={s.length - i} className="inline-block h-[1.3em] w-[.62em] overflow-hidden text-center">
+            <motion.span className="flex flex-col" initial={false} animate={{ y: `${-Number(ch) * 1.3}em` }} transition={{ duration: 0.7, ease: EXPO }}>
+              {"0123456789".split("").map((d) => (
+                <span key={d} className="h-[1.3em]">
+                  {d}
+                </span>
+              ))}
+            </motion.span>
+          </span>
+        ) : (
+          <span key={`s${i}`}>{ch}</span>
+        ),
+      )}
+    </span>
+  );
+}
+
+function Land({ i = 0, className = "", children, label }: { i?: number; className?: string; children: ReactNode; label?: string }) {
+  return (
+    <motion.section
+      aria-label={label}
+      className={className}
+      initial={{ opacity: 0, y: 22, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.8, ease: EXPO, delay: 0.04 + i * 0.06 }}
+    >
+      {children}
+    </motion.section>
+  );
+}
+
+function StatusDot({ s }: { s: OrderStatus }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium">
+      <span className="h-2 w-2 rounded-full" style={{ background: STATUS_DOT[s] }} aria-hidden="true" />
+      {STATUS_LABEL[s]}
+    </span>
+  );
+}
+
+function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => {
+      if (e) setSize({ w: e.contentRect.width, h: e.contentRect.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size] as const;
+}
+
+/* ── Dashboard Charts (100% Order Analytics — ZERO Visits!) ────────────── */
+function KpiTile({
+  i,
+  tone,
+  label,
+  tip,
+  value,
+  format,
+  delta,
+  subText,
+  more,
+  onMore,
+  children,
+}: {
+  i: number;
+  tone: "sky" | "mint" | "lemon" | "coral";
+  label: string;
+  tip: string;
+  value: number;
+  format: (n: number) => string;
+  delta?: number;
+  subText: string;
+  more: string;
+  onMore: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <motion.article
+      className={`cb-tile cb-${tone} grid min-w-0 gap-3 px-5 pb-4 pt-[18px] max-sm:gap-2 max-sm:p-3.5`}
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.55, ease: CALM, delay: 0.18 + i * 0.07 }}
+      whileHover={{ y: -3, transition: { duration: 0.35, ease: CALM } }}
+    >
+      <h2 className="cb-muted flex items-center gap-1.5 text-[12.5px] font-semibold">
+        {label} <InfoDot text={tip} />
+      </h2>
+      <div className="flex items-end justify-between gap-3">
+        <div className="grid min-w-0 gap-1.5">
+          <p className="whitespace-nowrap text-[24px] font-semibold leading-[1.1] tracking-[-0.025em] max-sm:text-[20px]">
+            <Count value={value} format={format} duration={1.1} delay={0.3} />
+          </p>
+          <p className="cb-faint flex flex-wrap items-center gap-1.5 text-[12px]">
+            {delta !== undefined && <Delta v={delta} />}
+            <span className="truncate">{subText}</span>
+          </p>
+        </div>
+        <div className="flex h-11 w-[80px] flex-none items-end justify-end max-sm:hidden" aria-hidden="true">
+          {children}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onMore}
+        className="cb-muted inline-flex w-full items-center gap-1.5 border-t border-dashed border-[var(--cb-line-2)] pt-2.5 text-left text-[12.5px] font-semibold underline decoration-[var(--cb-line-2)] underline-offset-[3px] hover:decoration-current max-sm:text-xs"
+      >
+        {more}
+      </button>
+    </motion.article>
+  );
+}
+
+function MiniBars({ values, delay }: { values: number[]; delay: number }) {
+  const max = Math.max(...values, 1);
+  return (
+    <span className="flex h-[42px] items-stretch gap-[5px]">
+      {values.map((v, i) => (
+        <span key={i} className="cb-well relative w-[13px] overflow-hidden rounded-[5px]">
+          <motion.span
+            className="absolute inset-0 rounded-[5px]"
+            style={{ background: i === values.length - 1 ? "var(--cb-primary)" : "var(--cb-c2)" }}
+            initial={{ y: "100%" }}
+            animate={{ y: `${fillY(v * 0.92, max)}%` }}
+            transition={{ duration: 0.9, ease: EXPO, delay: delay + i * 0.08 }}
+          />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function MiniRing({ share, delay }: { share: number; delay: number }) {
+  return (
+    <span className="relative h-[46px] w-[46px]">
+      <svg viewBox="0 0 44 44" className="h-full w-full -rotate-90">
+        <circle cx="22" cy="22" r="17" fill="none" strokeWidth={5} stroke="var(--cb-well)" />
+        <motion.circle
+          cx="22"
+          cy="22"
+          r="17"
+          fill="none"
+          strokeWidth={5}
+          stroke="var(--cb-c3)"
+          strokeLinecap="round"
+          initial={{ pathLength: 0 }}
+          animate={{ pathLength: Math.min(1, share) }}
+          transition={{ duration: 1.2, ease: IN_OUT, delay }}
+        />
+      </svg>
+      <b className="absolute inset-0 grid place-items-center text-[11px] font-semibold">
+        <Count value={Math.min(100, share * 100)} format={(n) => `${Math.round(n)}%`} duration={1.2} delay={delay} />
+      </b>
+    </span>
+  );
+}
+
+function Equaliser({ values, delay }: { values: number[]; delay: number }) {
+  return (
+    <span className="flex h-[42px] items-stretch gap-[3px]">
+      {values.map((v, i) => (
+        <span key={i} className="cb-well relative w-[5px] overflow-hidden rounded-[3px]">
+          <motion.span
+            className="absolute inset-0 rounded-[3px]"
+            style={{ background: i === values.length - 1 ? "var(--cb-primary)" : "var(--cb-c2)" }}
+            initial={{ y: "100%" }}
+            animate={{ y: `${fillY(v, 1)}%` }}
+            transition={{ duration: 0.85, ease: EXPO, delay: delay + i * 0.04 }}
+          />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const TICKS = 31;
+const GAUGE_ARC = "M30 125 A90 90 0 0 1 210 125";
+const TICK_LINES = Array.from({ length: TICKS }, (_, i) => {
+  const a = Math.PI - (i / (TICKS - 1)) * Math.PI;
+  const r1 = 104,
+    r2 = i % 5 === 0 ? 113 : 109;
+  return { x1: 120 + r1 * Math.cos(a), y1: 125 - r1 * Math.sin(a), x2: 120 + r2 * Math.cos(a), y2: 125 - r2 * Math.sin(a) };
+});
+
+function ProductionGauge({ score, delta }: { score: number; delta: number }) {
+  const id = useId().replace(/:/g, "");
+  const reduce = useReducedMotion();
+  const v = useMotionValue(0);
+  useEffect(() => {
+    if (reduce) {
+      v.set(score);
+      return;
+    }
+    const c = animate(v, score, { duration: 1.4, ease: IN_OUT });
+    return () => c.stop();
+  }, [score, reduce, v]);
+  const len = useTransform(v, (x) => x / 100);
+  const kx = useTransform(v, (x) => 120 + 90 * Math.cos(Math.PI - (x / 100) * Math.PI));
+  const ky = useTransform(v, (x) => 125 - 90 * Math.sin(Math.PI - (x / 100) * Math.PI));
+  const txt = useTransform(v, (x) => String(Math.round(x)));
+  const [lit, setLit] = useState(-1);
+  useMotionValueEvent(v, "change", (x) => {
+    const n = x > 0.5 ? Math.round((x / 100) * (TICKS - 1)) : -1;
+    setLit((p) => (p === n ? p : n));
+  });
+  return (
+    <div className="relative mx-auto mt-0.5 w-full max-w-[280px]">
+      <svg viewBox="0 0 240 136" className="block h-auto w-full overflow-visible" role="img" aria-label={`Ritmo de producción ${score} de 100`}>
+        <defs>
+          <linearGradient id={`${id}g`} x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" style={{ stopColor: "var(--cb-c2)" }} />
+            <stop offset=".55" style={{ stopColor: "var(--cb-c1)" }} />
+            <stop offset="1" style={{ stopColor: "var(--cb-c4)" }} />
+          </linearGradient>
+        </defs>
+        <g>
+          {TICK_LINES.map((t, i) => (
+            <line
+              key={i}
+              x1={t.x1}
+              y1={t.y1}
+              x2={t.x2}
+              y2={t.y2}
+              stroke="var(--cb-primary)"
+              strokeWidth={2}
+              strokeLinecap="round"
+              style={{ opacity: i <= lit ? 0.85 : 0.14, transition: "opacity .25s" }}
+            />
+          ))}
+        </g>
+        <path d={GAUGE_ARC} fill="none" stroke="var(--cb-well)" strokeWidth={16} strokeLinecap="round" />
+        <motion.path d={GAUGE_ARC} fill="none" stroke={`url(#${id}g)`} strokeWidth={16} strokeLinecap="round" style={{ pathLength: len }} />
+        <motion.circle r={10} cx={kx} cy={ky} fill="var(--cb-surface)" stroke="var(--cb-primary)" strokeWidth={3} />
+        <motion.circle r={4} cx={kx} cy={ky} fill="var(--cb-primary)" />
+      </svg>
+      <div className="absolute inset-x-0 bottom-0 grid justify-items-center gap-0.5">
+        <p className="flex items-center gap-1.5">
+          <motion.b className="text-[34px] font-semibold leading-none tracking-[-0.035em]">{txt}</motion.b>
+          <span className={`cb-delta ${delta < 0 ? "is-down" : ""}`}>
+            <ArrowUp size={12} strokeWidth={2.4} aria-hidden="true" />
+            {delta >= 0 ? "+" : "−"}
+            {Math.abs(delta)}
+          </span>
+        </p>
+        <small className="cb-faint text-xs">de 100 puntos</small>
+      </div>
+    </div>
+  );
+}
+
+function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number }) {
+  const [year, setYear] = useState<"cur" | "prev">("cur");
+  const [pinned, setPinned] = useState(ACTIVE_MONTH_IDX);
+  const [shown, setShown] = useState(ACTIVE_MONTH_IDX);
+  const [entered, setEntered] = useState(false);
+  const [plotRef, plot] = useSize<HTMLDivElement>();
+  const colsRef = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotion();
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setEntered(true), reduce ? 0 : 1200);
+    return () => window.clearTimeout(t);
+  }, [reduce]);
+
+  const series = (y: "cur" | "prev") => {
+    const base =
+      scope === "all"
+        ? MONTHLY_BASE_K.web[y].map((v, i) => v + (MONTHLY_BASE_K.manual[y][i] ?? 0))
+        : MONTHLY_BASE_K[scope][y].slice();
+    if (y === "cur") base[ACTIVE_MONTH_IDX] = Math.round((base[ACTIVE_MONTH_IDX] ?? 0) + liveBonusK);
+    return base;
+  };
+
+  const data = series(year);
+  const prev = series("prev");
+  const cur = series("cur");
+  const maxVal = Math.max(...cur, ...prev) * 1.12;
+  const step = Math.ceil(maxVal / 4 / 200) * 200;
+  const axisMax = Math.max(400, step * 4);
+
+  const isFc = (i: number) => year === "cur" && i > ACTIVE_MONTH_IDX;
+  const done = data.filter((_, i) => !isFc(i));
+  const avg = done.reduce((a, b) => a + b, 0) / done.length;
+  const total = done.reduce((a, b) => a + b, 0) * 1000;
+  const yr = year === "cur" ? YEAR : YEAR - 1;
+  const v = data[shown] ?? 0;
+  const yoy = year === "cur" ? ((cur[shown] ?? 0) - (prev[shown] ?? 1)) / Math.max(1, prev[shown] ?? 1) : null;
+  const H = plot.h || 236;
+  const tipY = Math.max(-10, (H * fillY(v, axisMax)) / 100 - 94);
+
+  const nearest = (x: number) => {
+    const box = colsRef.current?.getBoundingClientRect();
+    if (!box || !box.width) return shown;
+    return Math.max(0, Math.min(11, Math.floor(((x - box.left) / box.width) * 12)));
+  };
+  const glide = entered ? { duration: 0.45, ease: EXPO } : { duration: 0.65, ease: EXPO, delay: 0.35 };
+
+  return (
+    <>
+      <header className="mb-3.5 flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
+        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
+          Facturación mensual (COP) <InfoDot text="Ingresos por pedidos registrados. Noviembre y diciembre muestran proyección." />
+        </h2>
+        <span className="cb-faint text-[12.5px] max-sm:order-3 max-sm:w-full">
+          {cop(total)} {year === "cur" ? "acumulado este año" : `en ${YEAR - 1}`}
+        </span>
+        <div className="ml-auto">
+          <Segmented
+            small
+            label="Año"
+            items={[
+              { id: "prev", label: String(YEAR - 1) },
+              { id: "cur", label: String(YEAR) },
+            ]}
+            value={year}
+            onChange={(y) => setYear(y as "cur" | "prev")}
+          />
+        </div>
+      </header>
+      <div className="relative pb-7">
+        <div ref={plotRef} className="relative h-[236px] max-sm:h-[205px]">
+          <div className="absolute inset-0 flex flex-col justify-between" aria-hidden="true">
+            {Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="relative h-0 pl-12 max-sm:pl-10">
+                <i className="block border-t border-dashed border-[var(--cb-line-2)]" />
+                <span className="cb-faint absolute left-0 -top-2 w-10 text-right text-[11px] max-sm:w-9">
+                  {i === 4 ? "$0" : copK(axisMax * (1 - i / 4) * 1000)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <motion.div
+            className="pointer-events-none absolute left-12 right-0 top-0 z-[2] h-0 border-t-[1.5px] border-dashed border-[var(--cb-c4)] max-sm:left-10"
+            initial={{ opacity: 0, y: H }}
+            animate={{ opacity: 1, y: H * (1 - avg / axisMax) }}
+            transition={{ duration: 0.9, ease: EXPO }}
+            aria-hidden="true"
+          >
+            <span className="absolute -top-[21px] right-0 rounded-md bg-[var(--cb-sea-soft)] px-[7px] py-px text-[11px] font-semibold text-[var(--cb-sea)]">
+              prom. {copK(avg * 1000)}
+            </span>
+          </motion.div>
+
+          <div
+            ref={colsRef}
+            className="absolute inset-y-0 left-12 right-0 grid grid-cols-12 max-sm:left-10"
+            onPointerMove={(e) => {
+              if (e.pointerType === "mouse") {
+                const i = nearest(e.clientX);
+                if (i !== shown) setShown(i);
+              }
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === "mouse") setShown(pinned);
+            }}
+            onClick={(e) => {
+              const i = nearest(e.clientX);
+              setPinned(i);
+              setShown(i);
+            }}
+          >
+            <motion.div
+              className="pointer-events-none absolute inset-y-0 left-0 z-[1] flex justify-center"
+              style={{ width: "calc(100% / 12)" }}
+              initial={{ x: "0%", opacity: 0 }}
+              animate={{ x: `${shown * 100}%`, opacity: 1 }}
+              transition={{ x: glide, opacity: { duration: 0.3 } }}
+              aria-hidden="true"
+            >
+              <span className="relative h-full w-[min(30px,66%)] overflow-hidden rounded-full">
+                <motion.span
+                  className={`cb-lens absolute inset-0 rounded-full ${isFc(shown) ? "is-fc" : ""}`}
+                  initial={{ y: "100%" }}
+                  animate={{ y: `${fillY(v, axisMax)}%` }}
+                  transition={{ duration: 0.55, ease: EXPO }}
+                >
+                  <span className="absolute left-1/2 top-[7px] -ml-[5px] h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_0_4px_rgba(255,255,255,.3)]" />
+                </motion.span>
+              </span>
+            </motion.div>
+
+            {MONTHS.map((m, i) => (
+              <button
+                key={m}
+                type="button"
+                aria-label={`${m} ${yr}: ${cop((data[i] ?? 0) * 1000)}`}
+                onFocus={() => setShown(i)}
+                onBlur={() => setShown(pinned)}
+                className="relative flex h-full justify-center rounded-[10px]"
+              >
+                <span className="relative h-full w-[min(30px,66%)] overflow-hidden rounded-full">
+                  <motion.span
+                    className={`absolute inset-0 rounded-full ${isFc(i) ? "cb-hatch-fc" : "cb-hatch"}`}
+                    initial={{ y: "100%" }}
+                    animate={{ y: `${fillY(data[i] ?? 0, axisMax)}%` }}
+                    transition={{ duration: 0.85, ease: EXPO, delay: 0.1 + i * 0.03 }}
+                  />
+                </span>
+                <span className={`absolute -bottom-[25px] text-[11px] ${i === shown ? "font-semibold" : "cb-faint"}`}>{m}</span>
+              </button>
+            ))}
+
+            <motion.div
+              className="pointer-events-none absolute left-0 top-0 z-[3]"
+              style={{ width: "calc(100% / 12)" }}
+              initial={{ x: "0%", y: tipY, opacity: 0 }}
+              animate={{ x: `${shown * 100}%`, y: tipY, opacity: 1 }}
+              transition={{ x: glide, y: glide, opacity: { duration: 0.35 } }}
+              aria-hidden="true"
+            >
+              <motion.div
+                className="cb-tip absolute left-1/2 top-0 min-w-[168px] rounded-xl px-3 py-2.5 text-xs"
+                initial={false}
+                animate={{ x: `-${10 + (shown / 11) * 80}%` }}
+                transition={glide}
+              >
+                <p className="mb-1.5 flex items-center justify-between gap-2 font-semibold">
+                  <span>
+                    {MONTHS[shown]} {yr}
+                  </span>
+                  {isFc(shown) && <em className="rounded-[5px] bg-[rgba(142,195,234,.25)] px-1.5 py-px text-[11px] not-italic">Meta</em>}
+                </p>
+                <dl className="m-0 grid gap-1">
+                  <div className="flex justify-between gap-4">
+                    <dt className="opacity-70">Ingresos</dt>
+                    <dd className="m-0 font-semibold">{cop(v * 1000)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="opacity-70">Pedidos aprox.</dt>
+                    <dd className="m-0 font-semibold">{Math.max(1, Math.round((v * 1000) / 88000))}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="opacity-70">vs año ant.</dt>
+                    <dd className={`m-0 font-semibold ${yoy === null ? "" : yoy >= 0 ? "is-up" : "is-down"}`}>
+                      {yoy === null ? "—" : `${yoy >= 0 ? "+" : "−"}${Math.abs(yoy * 100).toFixed(1)}%`}
+                    </dd>
+                  </div>
+                </dl>
+              </motion.div>
+            </motion.div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Incoming orders demand heatmap (replaces website visits heatmap!) */
+function OrderDemandHeatmap({ scope }: { scope: Scope }) {
+  const h =
+    scope === "all"
+      ? ORDER_HEAT.web.map((row, r) => row.map((v, c) => v + (ORDER_HEAT.manual[r]?.[c] ?? 0)))
+      : ORDER_HEAT[scope];
+  const max = Math.max(...h.flat(), 1);
+  const level = (v: number) => (v <= 0 ? 0 : Math.max(1, Math.ceil((v / max) * 4)));
+  const [hot, setHot] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  const show = (r: number, c: number, el: HTMLElement) => {
+    const card = cardRef.current?.getBoundingClientRect();
+    const rc = el.getBoundingClientRect();
+    if (!card) return;
+    setHot({ r, c, x: rc.left - card.left + rc.width / 2, y: rc.top - card.top });
+  };
+
+  return (
+    <div ref={cardRef} className="relative">
+      <header className="mb-3.5 flex min-h-8 items-center gap-2.5">
+        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
+          Pedidos por día y horario <InfoDot text="Cuándo entran más pedidos al taller para planear cortes láser y entregas." />
+        </h2>
+        <div className="cb-faint ml-auto flex items-center gap-1 text-[11px]" aria-hidden="true">
+          <span className="mx-0.5">0</span>
+          {[0, 1, 2, 3, 4].map((l) => (
+            <i key={l} className="h-3.5 w-3.5 rounded" style={{ background: `var(--cb-heat-${l})` }} />
+          ))}
+          <span className="mx-0.5">{max}+</span>
+        </div>
+      </header>
+      <div
+        className="grid grid-cols-[96px_repeat(7,minmax(0,1fr))] items-center gap-[7px] max-md:grid-cols-[52px_repeat(7,minmax(0,1fr))] max-md:gap-[5px]"
+        onPointerLeave={() => setHot(null)}
+      >
+        <span />
+        {DAYS.map((d) => (
+          <span key={d} className="cb-faint text-center text-[11px]">
+            {d}
+          </span>
+        ))}
+        {h.map((row, r) => (
+          <div key={r} className="contents">
+            <span className="cb-faint whitespace-nowrap text-[11px]">
+              <span className="max-md:hidden">{DAYPARTS[r]}</span>
+              <span className="md:hidden">{DAYPART_SHORT[r]}</span>
+            </span>
+            {row.map((v, c) => (
+              <span key={c} className="h-8 max-md:h-[26px]" onPointerEnter={(e) => show(r, c, e.currentTarget)}>
+                <motion.i
+                  key={scope}
+                  className="block h-full rounded-[10px] max-md:rounded-[7px]"
+                  style={{
+                    background: `var(--cb-heat-${level(v)})`,
+                    boxShadow: hot && hot.r === r && hot.c === c ? "0 0 0 2px var(--cb-surface), 0 0 0 3.5px var(--cb-primary)" : undefined,
+                  }}
+                  initial={{ scale: 0.65, opacity: 0.4 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ duration: 0.45, ease: BACK, delay: 0.05 + (r * 7 + c) * 0.015 }}
+                />
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+      <AnimatePresence>
+        {hot && (
+          <motion.div
+            className="cb-tip pointer-events-none absolute left-0 top-0 z-[3] grid gap-px whitespace-nowrap rounded-[10px] px-[11px] py-[7px] text-xs"
+            initial={{ opacity: 0, scale: 0.94, x: hot.x, y: hot.y - 52 }}
+            animate={{ opacity: 1, scale: 1, x: hot.x, y: hot.y - 52 }}
+            exit={{ opacity: 0, scale: 0.94 }}
+            style={{ translateX: "-50%" }}
+          >
+            <b className="font-semibold">{h[hot.r]?.[hot.c] ?? 0} pedidos</b>
+            <span className="opacity-70">
+              {DAYS[hot.c]}, {DAYPARTS[hot.r]}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** Category breakdown Donut driven LIVE by actual orders! */
+const GAP = 1.4;
+function CategoryDonut({ orders }: { orders: Order[] }) {
+  const [focus, setFocus] = useState(-1);
+  const categories: ProductCategory[] = ["Rosas y Madres", "Llaveros", "Letreros", "Cartulina"];
+  const totals = categories.map((cat) => ({
+    label: cat,
+    value: orders.reduce(
+      (sum, o) => sum + o.lines.filter((l) => l.category === cat).reduce((s, l) => s + l.qty * l.unitPrice, 0),
+      0,
+    ),
+  }));
+  const grandTotal = Math.max(1, totals.reduce((a, b) => a + b.value, 0));
+  let acc = 0;
+  const segs = totals.map((p) => {
+    const len = (p.value / grandTotal) * 100;
+    const s = { start: acc, len };
+    acc += len;
+    return s;
+  });
+  const big = totals.reduce((b, p, j) => (p.value > (totals[b]?.value ?? 0) ? j : b), 0);
+  const k = focus < 0 ? big : focus;
+  const active = totals[k];
+
+  return (
+    <>
+      <header className="mb-3.5 flex min-h-8 items-center">
+        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
+          Pedidos por categoría <InfoDot text="Participación de facturación según los pedidos actuales del taller." />
+        </h2>
+      </header>
+      <div className="grid grid-cols-[minmax(0,1fr)_164px] items-center gap-4 max-sm:grid-cols-1">
+        <div className="min-w-0">
+          <p className="text-[24px] font-semibold leading-[1.1] tracking-[-0.025em]">
+            <Count value={grandTotal} format={cop} duration={1} />
+          </p>
+          <p className="cb-faint mt-1 text-[12.5px]">Subtotal productos · {orders.length} órdenes</p>
+          <ul className="m-0 mt-3 grid list-none gap-0.5 p-0">
+            {totals.map((part, i) => (
+              <li key={part.label}>
+                <button
+                  type="button"
+                  onPointerEnter={() => setFocus(i)}
+                  onPointerLeave={() => setFocus(-1)}
+                  onClick={() => setFocus((f) => (f === i ? -1 : i))}
+                  className={`-ml-2 flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 transition-opacity hover:bg-[var(--cb-well)] ${
+                    focus >= 0 && focus !== i ? "opacity-40" : ""
+                  }`}
+                >
+                  <i className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: `var(--cb-c${i + 1})` }} />
+                  <span className="cb-muted flex-1 truncate text-left text-[12.5px]">{part.label}</span>
+                  <b className="text-[12.5px] font-semibold">{copK(part.value)}</b>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="relative aspect-square w-[164px] max-sm:row-start-1 max-sm:w-36 max-sm:justify-self-center">
+          <svg viewBox="0 0 160 160" className="block h-full w-full overflow-visible">
+            <circle cx="80" cy="80" r="62" fill="none" stroke="var(--cb-well)" strokeWidth={20} />
+            {segs.map((s, i) =>
+              s.len > 0.5 ? (
+                <motion.circle
+                  key={i}
+                  cx="80"
+                  cy="80"
+                  r="62"
+                  fill="none"
+                  strokeWidth={20}
+                  stroke={`var(--cb-c${i + 1})`}
+                  className="cursor-pointer"
+                  onPointerEnter={() => setFocus(i)}
+                  onPointerLeave={() => setFocus(-1)}
+                  initial={{ pathLength: 0, rotate: -90 }}
+                  animate={{
+                    pathLength: Math.max(0.005, s.len - GAP) / 100,
+                    rotate: -90 + (s.start + GAP / 2) * 3.6,
+                    opacity: focus < 0 || focus === i ? 1 : 0.32,
+                    scale: focus === i ? 1.05 : 1,
+                  }}
+                  transition={{ duration: 0.75, ease: IN_OUT }}
+                  style={{ originX: "50%", originY: "50%" }}
+                />
+              ) : null,
+            )}
+          </svg>
+          <div className="pointer-events-none absolute inset-0 grid place-content-center px-4 text-center">
+            <b className="text-[24px] font-semibold leading-none tracking-[-0.03em]">
+              {active ? `${Math.round((active.value / grandTotal) * 100)}%` : "0%"}
+            </b>
+            <small className="cb-faint mt-1 truncate text-[11px]">{active?.label}</small>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ── View 1: Resumen (Order Analytics) ─────────────────────────────────── */
+function DashboardView({
+  orders,
+  storeName,
+  onGo,
+  onNewOrder,
+  toast,
+}: {
+  orders: Order[];
+  storeName: string;
+  onGo: (v: View) => void;
+  onNewOrder: () => void;
+  toast: (t: string) => void;
+}) {
+  const [scope, setScope] = useState<Scope>("all");
+  const [exported, setExported] = useState(false);
+
+  const scoped = useMemo(
+    () => (scope === "all" ? orders : orders.filter((o) => o.channel === scope)),
+    [orders, scope],
+  );
+  const openOrders = scoped.filter(isOpenOrder);
+  const activeValue = openOrders.reduce((s, o) => s + orderTotal(o), 0);
+  const totalRev = scoped.reduce((s, o) => s + orderTotal(o), 0);
+  const totalUnits = scoped.reduce((s, o) => s + orderUnits(o), 0);
+  const avgTicket = scoped.length ? totalRev / scoped.length : 0;
+  const doneCount = scoped.filter((o) => o.status === "entregado" || o.status === "enviado").length;
+  const fulfillmentScore = scoped.length ? Math.min(98, Math.round(62 + (doneCount / scoped.length) * 36)) : 80;
+  const liveBonusK = Math.max(0, (orders.length - SEED_ORDERS.length) * 85);
+
+  const doExport = () => {
+    const rows: (string | number)[][] = [
+      [storeName, "Reporte de Pedidos (COP)"],
+      [],
+      ["Orden", "Cliente", "Teléfono", "Ciudad", "Canal", "Entrega", "Estado", "Piezas", "Total COP"],
+      ...scoped.map((o) => [
+        o.id,
+        o.customerName,
+        o.shipping.phone,
+        `${o.shipping.city}, ${o.shipping.department}`,
+        o.channel === "web" ? "Catálogo web" : "Manual / Taller",
+        o.deliveryType === "envio" ? `Envío (${o.shipping.carrier})` : "Recoge en taller",
+        STATUS_LABEL[o.status],
+        orderUnits(o),
+        orderTotal(o),
+      ]),
+    ];
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pixel-cnc-pedidos-${YEAR}.csv`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setExported(true);
+    window.setTimeout(() => setExported(false), 1600);
+    toast("Reporte CSV exportado correctamente");
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <motion.div className="flex flex-wrap items-center justify-between gap-2.5" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+        <div className="max-sm:flex-1 max-sm:[&>div]:w-full">
+          <Segmented tabs label="Origen del pedido" items={SCOPES} value={scope} onChange={setScope} />
+        </div>
+        <p className="cb-faint flex items-center gap-1.5 text-[12.5px] max-md:hidden">
+          <Clock size={15} aria-hidden="true" />
+          Resumen en vivo · {scoped.length} órdenes registradas
+        </p>
+        <div className="flex gap-2 max-sm:w-full">
+          <button type="button" className="cb-btn max-sm:flex-1" onClick={doExport}>
+            {exported ? <Check size={16} /> : <Download size={16} />}
+            Exportar CSV
+          </button>
+          <button type="button" className="cb-btn cb-btn-ink max-sm:flex-1" onClick={onNewOrder}>
+            <Plus size={16} />
+            Nuevo pedido
+          </button>
+        </div>
+      </motion.div>
+
+      <div className="@container">
+        <div className="grid grid-cols-12 gap-4 max-sm:gap-3">
+          <section aria-label="Indicadores de pedidos" className="col-span-12 grid grid-cols-2 gap-4 max-sm:gap-2.5 @[760px]:grid-cols-4">
+            <KpiTile
+              i={0}
+              tone="sky"
+              label="Pedidos activos"
+              tip="Valor en COP de las órdenes pendientes, en corte o listas por despachar."
+              value={activeValue}
+              format={cop}
+              subText={`${openOrders.length} orden(es) en curso`}
+              more="Gestionar pedidos"
+              onMore={() => onGo("orders")}
+            >
+              <MiniBars values={[190, 260, Math.max(120, activeValue / 1000)]} delay={0.3} />
+            </KpiTile>
+            <KpiTile
+              i={1}
+              tone="mint"
+              label="Total facturado"
+              tip="Suma total de los pedidos registrados en este canal."
+              value={totalRev}
+              format={cop}
+              delta={0.148}
+              subText="en pedidos"
+              more="Ver historial"
+              onMore={() => onGo("orders")}
+            >
+              <MiniBars values={[420, 610, 840, Math.max(500, totalRev / 1000)]} delay={0.35} />
+            </KpiTile>
+            <KpiTile
+              i={2}
+              tone="lemon"
+              label="Piezas producidas"
+              tip="Total de unidades cortadas o grabadas en los pedidos actuales vs meta de 200 pzas."
+              value={totalUnits}
+              format={num}
+              delta={0.094}
+              subText="meta 200 pzas"
+              more="Ver catálogo"
+              onMore={() => onGo("settings")}
+            >
+              <MiniRing share={totalUnits / 200} delay={0.35} />
+            </KpiTile>
+            <KpiTile
+              i={3}
+              tone="coral"
+              label="Ticket promedio"
+              tip="Valor promedio en COP por cada pedido recibido."
+              value={avgTicket}
+              format={cop}
+              delta={0.062}
+              subText="por orden"
+              more="Ver clientes"
+              onMore={() => onGo("customers")}
+            >
+              <Equaliser values={[0.45, 0.62, 0.54, 0.78, 0.66, 0.85, 0.72, 0.92]} delay={0.35} />
+            </KpiTile>
+          </section>
+
+          <Land
+            i={1}
+            className="cb-ocean col-span-12 flex flex-col p-5 max-sm:p-4 @[700px]:grid @[700px]:grid-cols-2 @[700px]:items-center @[700px]:gap-x-6 @[1100px]:col-span-4 @[1100px]:flex"
+            label="Ritmo de producción"
+          >
+            <header className="mb-3.5 flex min-h-8 items-center @[700px]:col-span-2">
+              <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
+                Ritmo del taller <InfoDot text="Indicador de cumplimiento basado en pedidos despachados y entregados frente a abiertos." />
+              </h2>
+            </header>
+            <ProductionGauge score={fulfillmentScore} delta={4} />
+            <div className="flex flex-col @[1100px]:contents">
+              <div className="mt-4 grid gap-1">
+                <h3 className="text-sm font-semibold">
+                  {openOrders.length <= 3 ? "Producción al día" : "Cola de corte activa"}
+                </h3>
+                <p className="cb-muted text-[12.5px]">
+                  {openOrders.length} orden(es) pendientes de corte o despacho y {doneCount} completadas.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onGo("orders")}
+                className="mt-auto inline-flex items-center gap-1.5 self-start pt-3.5 text-[12.5px] font-semibold underline decoration-[var(--cb-line-2)] underline-offset-[3px] hover:decoration-current"
+              >
+                Abrir cola de pedidos
+              </button>
+            </div>
+          </Land>
+
+          <Land i={2} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-8" label="Facturación mensual">
+            <RevenueChart scope={scope} liveBonusK={liveBonusK} />
+          </Land>
+
+          <Land i={3} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-7" label="Pedidos por horario">
+            <OrderDemandHeatmap scope={scope} />
+          </Land>
+
+          <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label="Distribución por categoría">
+            <CategoryDonut orders={scoped} />
+          </Land>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── View 2: Pedidos (Orders Queue + Label Quick Trigger) ──────────────── */
+type OrderTab = "all" | OrderStatus;
+const ORDER_TABS: { id: OrderTab; label: string }[] = [
+  { id: "all", label: "Todos" },
+  { id: "pendiente", label: "Pendiente" },
+  { id: "produccion", label: "En corte" },
+  { id: "listo", label: "Listo" },
+  { id: "enviado", label: "Enviado" },
+  { id: "entregado", label: "Entregado" },
+];
+
+function OrdersView({
+  orders,
+  onOpen,
+  onLabel,
+  onNewOrder,
+}: {
+  orders: Order[];
+  onOpen: (id: string) => void;
+  onLabel: (id: string) => void;
+  onNewOrder: () => void;
+}) {
+  const [tab, setTab] = useState<OrderTab>("all");
+  const [ch, setCh] = useState<Scope>("all");
+  const [q, setQ] = useState("");
+
+  const counts = useMemo(() => {
+    const c: Partial<Record<OrderTab, number>> = { all: orders.length };
+    FLOW.forEach((s) => {
+      c[s] = orders.filter((o) => o.status === s).length;
+    });
+    return c;
+  }, [orders]);
+
+  const shown = orders.filter(
+    (o) =>
+      (tab === "all" || o.status === tab) &&
+      (ch === "all" || o.channel === ch) &&
+      (!q.trim() ||
+        `${o.id} ${o.customerName} ${o.shipping.city} ${o.shipping.phone}`
+          .toLowerCase()
+          .includes(q.trim().toLowerCase().replace(/^#/, ""))),
+  );
+
+  const open = orders.filter(isOpenOrder);
+  const readyShip = orders.filter((o) => o.status === "listo" && o.deliveryType === "envio").length;
+  const totalRev = orders.reduce((s, o) => s + orderTotal(o), 0);
+
+  const stats = [
+    { label: "Pedidos abiertos", value: open.length, f: num, meta: `${cop(open.reduce((s, o) => s + orderTotal(o), 0))} en proceso` },
+    { label: "Listos para envío", value: readyShip, f: num, meta: "Con etiqueta lista para imprimir" },
+    { label: "Facturado total", value: totalRev, f: cop, meta: `${orders.length} órdenes` },
+    { label: "Ticket promedio", value: totalRev / Math.max(1, orders.length), f: cop, meta: "Catálogo web y manual" },
+  ];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section aria-label="Resumen de pedidos" className="grid grid-cols-2 gap-4 max-sm:gap-2.5 xl:grid-cols-4">
+        {stats.map((s, i) => (
+          <motion.div
+            key={s.label}
+            className={`${i === 0 ? "cb-tile cb-sky" : "cb-pane"} grid min-w-0 content-start gap-1.5 rounded-[22px] px-5 py-[18px] max-sm:p-4`}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.65, ease: EXPO, delay: 0.06 + i * 0.05 }}
+          >
+            <p className="cb-muted text-[12.5px] font-semibold">{s.label}</p>
+            <p className="text-[24px] font-semibold leading-[1.1] tracking-[-0.025em] max-sm:text-[20px]">
+              <Count value={s.value} format={s.f} duration={0.9} />
+            </p>
+            <p className="cb-faint truncate text-[12px]">{s.meta}</p>
+          </motion.div>
+        ))}
+      </section>
+
+      <div className="grid gap-3">
+        <div className="cb-noscroll -m-[3px] overflow-x-auto p-[3px]">
+          <div className="min-w-max">
+            <Segmented tabs label="Estado del pedido" items={ORDER_TABS} value={tab} onChange={setTab} counts={counts} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Origen">
+            {([
+              ["all", "Todos"],
+              ["web", "Catálogo web"],
+              ["manual", "Manual / Taller"],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={ch === id}
+                onClick={() => setCh(id)}
+                className={`h-8 rounded-full px-[13px] text-[12.5px] font-semibold transition-colors ${
+                  ch === id
+                    ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                    : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <label className="relative ml-auto min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
+            <span className="sr-only">Buscar pedidos</span>
+            <Search size={16} className="cb-faint pointer-events-none absolute left-[13px] top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input
+              className="cb-input rounded-full pl-9 max-md:text-base"
+              placeholder="Orden, cliente, tel. o ciudad"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+          <button type="button" className="cb-btn cb-btn-ink" onClick={onNewOrder}>
+            <Plus size={16} /> Nuevo pedido
+          </button>
+        </div>
+      </div>
+
+      <Land i={2} className="cb-pane overflow-hidden" label="Lista de pedidos">
+        <div className="cb-scroll overflow-x-auto">
+          <table className="w-full border-collapse text-[13.5px]">
+            <thead>
+              <tr className="cb-muted bg-[var(--cb-surface-2)] text-left text-xs">
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-5 pr-3 font-semibold max-sm:pl-4">Orden</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 font-semibold">Cliente</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 font-semibold max-lg:hidden">Origen</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 font-semibold max-md:hidden">Entrega</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 text-right font-semibold">Total</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 font-semibold max-sm:hidden">Estado</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-2 pr-5 text-right font-semibold max-sm:pr-3">Etiqueta</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((o) => (
+                <tr
+                  key={o.id}
+                  onClick={() => onOpen(o.id)}
+                  className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0"
+                >
+                  <td className="h-[54px] whitespace-nowrap py-1.5 pl-5 pr-3 font-semibold max-sm:pl-4">
+                    <div>{o.id}</div>
+                    <small className="cb-faint text-[11px] font-normal">{relTime(o.placed)}</small>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5">
+                    <span className="flex items-center gap-2.5 leading-[1.3]">
+                      <Avatar initials={initialsOf(o.customerName)} hue={o.hue} size={30} />
+                      <span className="min-w-0">
+                        <b className="block max-w-[190px] truncate font-semibold">{o.customerName}</b>
+                        <small className="cb-faint block text-xs">
+                          {o.shipping.city} · {o.shipping.phone}
+                        </small>
+                      </span>
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5 max-lg:hidden">
+                    <span className="cb-muted inline-flex items-center gap-1.5 text-xs">
+                      {o.channel === "web" ? <Globe size={14} /> : <Store size={14} />}
+                      {o.channel === "web" ? "Catálogo web" : "Manual"}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5 max-md:hidden">
+                    <span className="cb-muted inline-flex items-center gap-1.5 text-xs">
+                      {o.deliveryType === "envio" ? <Truck size={14} /> : <Package size={14} />}
+                      {o.deliveryType === "envio" ? o.shipping.carrier : "Taller"}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold">
+                    {cop(orderTotal(o))}
+                    <span className="cb-faint block text-[11px] font-normal">{orderUnits(o)} pza(s)</span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-1.5 max-sm:hidden">
+                    <StatusDot s={o.status} />
+                  </td>
+                  <td className="whitespace-nowrap py-1.5 pl-2 pr-5 text-right max-sm:pr-3" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="cb-btn cb-btn-sm"
+                      title="Generar etiqueta de envío"
+                      onClick={() => onLabel(o.id)}
+                    >
+                      <Printer size={14} />
+                      <span className="max-sm:hidden">Etiqueta</span>
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!shown.length && (
+            <div className="cb-muted grid place-items-center gap-1.5 px-4 py-14 text-center">
+              <b className="font-semibold text-[var(--cb-text)]">No hay pedidos con este filtro</b>
+              <span>Prueba otro estado o registra un nuevo pedido manual.</span>
+            </div>
+          )}
+        </div>
+      </Land>
+    </div>
+  );
+}
+
+/* ── View 3: Clientes (Shipping Directory + Quick Label) ───────────────── */
+function CustomersView({
+  customers,
+  orders,
+  onSelectCustomer,
+  onNewCustomer,
+  onNewOrderFor,
+}: {
+  customers: CustomerProfile[];
+  orders: Order[];
+  onSelectCustomer: (c: CustomerProfile) => void;
+  onNewCustomer: () => void;
+  onNewOrderFor: (c: CustomerProfile) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [seg, setSeg] = useState<"Todos" | CustomerProfile["segment"]>("Todos");
+
+  const enriched = useMemo(
+    () =>
+      customers.map((c) => {
+        const list = orders.filter((o) => o.customerId === c.id);
+        return {
+          ...c,
+          orderCount: list.length,
+          totalSpent: list.reduce((s, o) => s + orderTotal(o), 0),
+        };
+      }),
+    [customers, orders],
+  );
+
+  const filtered = enriched.filter(
+    (c) =>
+      (seg === "Todos" || c.segment === seg) &&
+      (!q.trim() || `${c.fullName} ${c.phone} ${c.city} ${c.documentId}`.toLowerCase().includes(q.trim().toLowerCase())),
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          {(["Todos", "Detal", "Mayorista", "Empresa / Iglesia"] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setSeg(s)}
+              className={`h-8 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${
+                seg === s
+                  ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                  : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"
+              }`}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+        <label className="relative ml-auto min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
+          <span className="sr-only">Buscar cliente</span>
+          <Search size={16} className="cb-faint pointer-events-none absolute left-[13px] top-1/2 -translate-y-1/2" />
+          <input className="cb-input rounded-full pl-9" placeholder="Nombre, teléfono, NIT o ciudad" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        <button type="button" className="cb-btn cb-btn-ink" onClick={onNewCustomer}>
+          <UserPlus size={15} /> Nuevo cliente
+        </button>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-2">
+        {filtered.map((c) => (
+          <motion.article
+            key={c.id}
+            className="cb-pane flex cursor-pointer flex-col gap-3 p-4 transition-transform hover:-translate-y-0.5"
+            onClick={() => onSelectCustomer(c)}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <Avatar initials={initialsOf(c.fullName)} hue={c.hue} size={40} />
+                <div className="min-w-0">
+                  <h3 className="truncate text-[15px] font-bold">{c.fullName}</h3>
+                  <p className="cb-faint truncate text-xs">{c.documentId || "Sin documento registrado"}</p>
+                </div>
+              </div>
+              <span className="cb-well rounded-full px-2.5 py-0.5 text-[11px] font-semibold">{c.segment}</span>
+            </div>
+
+            <div className="cb-muted grid gap-1 text-[12.5px]">
+              <p className="flex items-center gap-1.5">
+                <Phone size={13} className="flex-none" /> {c.phone}
+              </p>
+              <p className="flex items-center gap-1.5 truncate">
+                <MapPin size={13} className="flex-none" /> {c.address}
+                {c.neighborhood ? `, ${c.neighborhood}` : ""} — {c.city}, {c.department}
+              </p>
+            </div>
+
+            <div className="mt-auto flex items-center justify-between border-t border-[var(--cb-line)] pt-2.5 text-xs">
+              <span>
+                <b>{c.orderCount}</b> pedido(s) · <b>{cop(c.totalSpent)}</b>
+              </span>
+              <button
+                type="button"
+                className="cb-btn cb-btn-sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNewOrderFor(c);
+                }}
+              >
+                <Plus size={13} /> Pedido
+              </button>
+            </div>
+          </motion.article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ── View 4: Ajustes (Remitente etiquetas + Apariencia + Catálogo base) ── */
+const PALETTE_OPTS: { id: CorbelPalette; label: string; sw: string[] }[] = [
+  { id: "mono", label: "Mono", sw: ["#121212", "#ffffff", "#e2e2de", "#a6a6a1"] },
+  { id: "pastel", label: "Pastel", sw: ["#a9d2f1", "#a7e1ca", "#f1e08f", "#f6b4a3"] },
+  { id: "ocean", label: "Ocean", sw: ["#173f5f", "#9fcbef", "#9fdce0", "#8fc6d6"] },
+  { id: "sage", label: "Sage", sw: ["#234a3a", "#bfe0c4", "#ece2a8", "#e9c9a7"] },
+];
+
+function SettingsView({
+  sender,
+  onSaveSender,
+  products,
+  onUpdatePrice,
+  theme,
+  palette,
+  onTheme,
+  onPalette,
+  onResetDemo,
+  toast,
+}: {
+  sender: SenderConfig;
+  onSaveSender: (s: SenderConfig) => void;
+  products: CatalogProduct[];
+  onUpdatePrice: (id: string, price: number, wholesalePrice?: number) => void;
+  theme: CorbelTheme;
+  palette: CorbelPalette;
+  onTheme: (t: CorbelTheme, el?: HTMLElement | null) => void;
+  onPalette: (p: CorbelPalette) => void;
+  onResetDemo: () => void;
+  toast: (t: string) => void;
+}) {
+  const [draft, setDraft] = useState<SenderConfig>(sender);
+  useEffect(() => setDraft(sender), [sender]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(sender);
+
+  return (
+    <div className="grid gap-4 pb-6">
+      {/* Remitente para etiquetas de envío */}
+      <section className="cb-pane grid gap-4 p-5">
+        <header>
+          <h2 className="text-[17px] font-semibold">Datos del remitente (Etiquetas de envío)</h2>
+          <p className="cb-faint text-[13px]">Esta información aparece automáticamente como remitente en cada etiqueta que imprimas.</p>
+        </header>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Nombre del taller</span>
+            <input className="cb-input" value={draft.storeName} onChange={(e) => setDraft({ ...draft, storeName: e.target.value })} />
+          </label>
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Responsable / Propietario</span>
+            <input className="cb-input" value={draft.ownerName} onChange={(e) => setDraft({ ...draft, ownerName: e.target.value })} />
+          </label>
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Cédula o NIT</span>
+            <input className="cb-input" value={draft.documentId} onChange={(e) => setDraft({ ...draft, documentId: e.target.value })} />
+          </label>
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">WhatsApp / Teléfono</span>
+            <input className="cb-input" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
+          </label>
+          <label className="grid gap-1 sm:col-span-2">
+            <span className="cb-muted text-xs font-semibold">Dirección del taller</span>
+            <input className="cb-input" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
+          </label>
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Ciudad</span>
+            <input className="cb-input" value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} />
+          </label>
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Departamento</span>
+            <input className="cb-input" value={draft.department} onChange={(e) => setDraft({ ...draft, department: e.target.value })} />
+          </label>
+          <label className="grid gap-1 sm:col-span-2">
+            <span className="cb-muted text-xs font-semibold">Transportadora predeterminada</span>
+            <select
+              className="cb-input"
+              value={draft.defaultCarrier}
+              onChange={(e) => setDraft({ ...draft, defaultCarrier: e.target.value })}
+            >
+              {CARRIERS.filter((c) => c !== "Recoge en taller").map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {dirty && (
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" className="cb-btn cb-btn-ghost" onClick={() => setDraft(sender)}>
+              Descartar
+            </button>
+            <button
+              type="button"
+              className="cb-btn cb-btn-ink"
+              onClick={() => {
+                onSaveSender(draft);
+                toast("Datos del remitente actualizados");
+              }}
+            >
+              Guardar datos
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Apariencia (Corbel theme & palettes) */}
+      <section className="cb-pane grid gap-4 p-5">
+        <header>
+          <h2 className="text-[17px] font-semibold">Apariencia del panel</h2>
+          <p className="cb-faint text-[13px]">Se aplica de inmediato en este dispositivo.</p>
+        </header>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <b className="block font-semibold">Tema</b>
+            <small className="cb-faint text-xs">Claro para luz de día, oscuro para trabajo nocturno.</small>
+          </div>
+          <Segmented<CorbelTheme>
+            items={[
+              { id: "light", label: "Claro" },
+              { id: "dark", label: "Oscuro" },
+            ]}
+            value={theme}
+            label="Tema"
+            onChange={(t) => onTheme(t, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--cb-line)] pt-4">
+          <div>
+            <b className="block font-semibold">Paleta de color</b>
+            <small className="cb-faint text-xs">Los colores de estado siempre mantienen su significado.</small>
+          </div>
+          <div className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-4">
+            {PALETTE_OPTS.map((p) => {
+              const on = p.id === palette;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onPalette(p.id)}
+                  className={`flex items-center gap-2 rounded-[14px] p-2 pr-3 text-[13px] font-semibold ${
+                    on
+                      ? "bg-[var(--cb-glass-3)] shadow-[inset_0_0_0_1.5px_var(--cb-text)]"
+                      : "bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line-2)]"
+                  }`}
+                >
+                  <span className="grid h-7 w-7 flex-none grid-cols-2 overflow-hidden rounded-[8px]">
+                    {p.sw.map((c) => (
+                      <i key={c} style={{ background: c }} />
+                    ))}
+                  </span>
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Precios base de productos (para pedidos manuales) */}
+      <section className="cb-pane grid gap-3 p-5">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[17px] font-semibold">Lista de precios base PIXEL CNC</h2>
+            <p className="cb-faint text-[13px]">Usada automáticamente al crear pedidos manuales con cálculo mayorista.</p>
+          </div>
+          <button type="button" className="cb-btn cb-btn-sm" onClick={onResetDemo}>
+            <RotateCcw size={14} /> Restablecer datos iniciales
+          </button>
+        </header>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {products.map((p) => (
+            <div key={p.id} className="cb-well flex items-center gap-3 rounded-2xl p-2.5">
+              <img src={p.image} alt={p.name} className="h-12 w-12 flex-none rounded-xl object-cover" />
+              <div className="min-w-0 flex-1">
+                <b className="block truncate text-[13px] font-semibold">{p.name}</b>
+                <small className="cb-faint block text-[11.5px]">
+                  {p.category} · Detal {cop(p.price)}
+                  {p.wholesalePrice ? ` · ${p.minWholesale}+: ${cop(p.wholesalePrice)}` : ""}
+                </small>
+              </div>
+              <input
+                type="number"
+                step={500}
+                className="cb-input h-8 w-24 px-2 text-right text-xs font-semibold"
+                value={p.price}
+                aria-label={`Precio detal de ${p.name}`}
+                onChange={(e) => onUpdatePrice(p.id, Math.max(0, Number(e.target.value) || 0), p.wholesalePrice)}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* ── Sliding Drawer Shell & Order Detail Sheet ─────────────────────────── */
+function Sheet({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-[70]">
+          <motion.div
+            className="absolute inset-0 bg-[rgba(14,24,32,.28)] backdrop-blur-[6px] [.cb[data-theme=dark]_&]:bg-black/60"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+          />
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            className="cb-float absolute bottom-3 right-3 top-3 flex w-[min(470px,calc(100vw-24px))] flex-col overflow-hidden rounded-[28px] max-sm:inset-0 max-sm:w-full max-sm:rounded-none"
+            initial={{ x: "105%" }}
+            animate={{ x: 0 }}
+            exit={{ x: "105%" }}
+            transition={{ duration: 0.48, ease: EXPO }}
+          >
+            <div className="flex items-center gap-2.5 border-b border-[var(--cb-line)] px-[22px] py-5">
+              <h2 className="text-[20px] font-bold tracking-[-0.02em]">{title}</h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar"
+                className="cb-muted ml-auto grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)]"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="cb-scroll grid flex-1 content-start gap-[18px] overflow-y-auto p-[22px]">{children}</div>
+            {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--cb-line)] px-[22px] py-3.5">{footer}</div>}
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function OrderSheet({
+  order,
+  onClose,
+  onAdvance,
+  onOpenLabel,
+}: {
+  order: Order | null;
+  onClose: () => void;
+  onAdvance: (id: string) => void;
+  onOpenLabel: (id: string) => void;
+}) {
+  const reach = order ? FLOW.indexOf(order.status) : 0;
+  const next = order ? FLOW[reach + 1] : undefined;
+
+  return (
+    <Sheet
+      open={!!order}
+      onClose={onClose}
+      title={order ? `Orden ${order.id}` : "Orden"}
+      footer={
+        order && (
+          <>
+            <button type="button" className="cb-btn" onClick={() => onOpenLabel(order.id)}>
+              <Printer size={15} /> Etiqueta de envío
+            </button>
+            {next ? (
+              <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(order.id)}>
+                Pasar a {STATUS_LABEL[next].toLowerCase()}
+              </button>
+            ) : (
+              <button type="button" className="cb-btn cb-btn-ink" onClick={onClose}>
+                Listo
+              </button>
+            )}
+          </>
+        )
+      }
+    >
+      {order && (
+        <>
+          <div className="cb-faint flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+            <StatusDot s={order.status} />
+            <span>Registrada {relTime(order.placed)}</span>
+            <span className="inline-flex items-center gap-1">
+              {order.channel === "web" ? <Globe size={13} /> : <Store size={13} />}
+              {order.channel === "web" ? "Catálogo web" : "Manual / Taller"}
+            </span>
+          </div>
+
+          {/* 5-step Production & Fulfillment Stepper */}
+          <ol className="relative m-0 grid list-none grid-cols-5 p-0">
+            <span className="cb-well absolute left-[10%] right-[10%] top-[13px] h-[3px] rounded-full" aria-hidden="true">
+              <motion.span
+                className="block h-full origin-left rounded-full bg-[var(--cb-primary)]"
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: reach / 4 }}
+                transition={{ duration: 0.7, ease: EXPO }}
+              />
+            </span>
+            {FLOW.map((s, i) => {
+              const done = i <= reach;
+              return (
+                <li key={s} className="relative grid justify-items-center gap-1.5 text-center">
+                  <span
+                    className={`grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold ${
+                      done ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "cb-faint bg-[var(--cb-surface)] shadow-[inset_0_0_0_1.5px_var(--cb-line-2)]"
+                    }`}
+                  >
+                    {done ? <Check size={14} strokeWidth={2.6} /> : i + 1}
+                  </span>
+                  <span className={`text-[10.5px] ${i === reach ? "font-semibold" : "cb-faint"}`}>{STATUS_LABEL[s]}</span>
+                </li>
+              );
+            })}
+          </ol>
+
+          <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+            <h3 className="text-[14.5px] font-semibold">Artículos y personalización</h3>
+            <ul className="m-0 grid list-none gap-3 p-0">
+              {order.lines.map((l, idx) => (
+                <li key={idx} className="flex items-start gap-3">
+                  <span className="cb-thumb mt-0.5 h-9 w-9 rounded-xl text-[12px]" style={{ ["--h" as string]: String(l.hue) } as CSSProperties}>
+                    {initialsOf(l.name)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <b className="block font-semibold">{l.name}</b>
+                    <small className="cb-faint block text-xs">
+                      {l.qty} × {cop(l.unitPrice)}
+                    </small>
+                    {l.customNote && (
+                      <span className="mt-1 inline-block rounded-lg bg-[var(--cb-primary-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--cb-primary-ink)]">
+                        {l.customNote}
+                      </span>
+                    )}
+                  </span>
+                  <b className="whitespace-nowrap font-semibold">{cop(l.qty * l.unitPrice)}</b>
+                </li>
+              ))}
+            </ul>
+            <dl className="m-0 grid gap-1.5 text-[13.5px]">
+              <div className="cb-muted flex justify-between">
+                <dt>Subtotal</dt>
+                <dd className="m-0">{cop(orderSubtotal(order))}</dd>
+              </div>
+              <div className="cb-muted flex justify-between">
+                <dt>Envío ({order.shipping.carrier})</dt>
+                <dd className="m-0">{order.deliveryType === "envio" && order.shippingCost > 0 ? cop(order.shippingCost) : "Sin costo"}</dd>
+              </div>
+              <div className="flex justify-between border-t border-dashed border-[var(--cb-line-2)] pt-2 text-[15px] font-semibold">
+                <dt>Total</dt>
+                <dd className="m-0">{cop(orderTotal(order))} COP</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="cb-well rounded-[14px] p-3.5 text-[12.5px]">
+              <h3 className="cb-faint mb-1 text-[11px] font-semibold uppercase">
+                {order.deliveryType === "envio" ? "Enviar a" : "Recogida"}
+              </h3>
+              <p className="font-semibold">{order.shipping.fullName}</p>
+              <p className="cb-muted">{order.shipping.address}</p>
+              <p className="cb-muted">
+                {order.shipping.neighborhood ? `${order.shipping.neighborhood}, ` : ""}
+                {order.shipping.city} ({order.shipping.department})
+              </p>
+              <p className="cb-muted mt-1">Tel: {order.shipping.phone}</p>
+            </div>
+            <div className="cb-well rounded-[14px] p-3.5 text-[12.5px]">
+              <h3 className="cb-faint mb-1 text-[11px] font-semibold uppercase">Pago y despacho</h3>
+              <p className="font-semibold">{order.paymentMethod}</p>
+              <p className="cb-muted">{order.paymentPaid ? "Pago confirmado" : "Pendiente / Contraentrega"}</p>
+              <p className="cb-muted mt-1">{order.shipping.carrier}</p>
+              {order.shipping.guideNumber && <p className="mt-0.5 font-mono text-[11.5px]">Guía: {order.shipping.guideNumber}</p>}
+            </div>
+          </section>
+
+          <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-4">
+            <h3 className="text-[14.5px] font-semibold">Historial</h3>
+            <ol className="m-0 grid list-none gap-2.5 p-0">
+              {[...order.history].reverse().map((h, i) => (
+                <li key={i} className="flex gap-3">
+                  <span className="mt-1.5 h-2 w-2 flex-none rounded-full" style={{ background: STATUS_DOT[h.status] }} />
+                  <span className="grid">
+                    <b className="text-[13px] font-semibold">
+                      {h.status === "pendiente" ? "Orden registrada" : `Marcada como ${STATUS_LABEL[h.status].toLowerCase()}`}
+                    </b>
+                    <small className="cb-faint text-xs">
+                      {relTime(h.ago)} · {h.by}
+                    </small>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+/* ── Customer Detail / Edit Sheet ──────────────────────────────────────── */
+function CustomerSheet({
+  customer,
+  isNew,
+  orders,
+  onClose,
+  onSave,
+  onNewOrder,
+  onOpenLabel,
+}: {
+  customer: CustomerProfile | null;
+  isNew: boolean;
+  orders: Order[];
+  onClose: () => void;
+  onSave: (c: CustomerProfile) => void;
+  onNewOrder: (c: CustomerProfile) => void;
+  onOpenLabel: (orderId: string) => void;
+}) {
+  const [draft, setDraft] = useState<CustomerProfile | null>(customer);
+  useEffect(() => setDraft(customer), [customer]);
+
+  const custOrders = customer ? orders.filter((o) => o.customerId === customer.id) : [];
+
+  return (
+    <Sheet
+      open={!!customer && !!draft}
+      onClose={onClose}
+      title={isNew ? "Nuevo cliente" : customer?.fullName || "Cliente"}
+      footer={
+        draft && (
+          <>
+            {!isNew && (
+              <button type="button" className="cb-btn" onClick={() => onNewOrder(draft)}>
+                <Plus size={15} /> Nuevo pedido
+              </button>
+            )}
+            <button
+              type="button"
+              className="cb-btn cb-btn-ink"
+              onClick={() => {
+                if (!draft.fullName.trim()) return;
+                onSave(draft);
+                onClose();
+              }}
+            >
+              Guardar cliente
+            </button>
+          </>
+        )
+      }
+    >
+      {draft && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 sm:col-span-2">
+              <span className="cb-muted text-xs font-semibold">Nombre completo / Empresa</span>
+              <input className="cb-input" value={draft.fullName} onChange={(e) => setDraft({ ...draft, fullName: e.target.value })} />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Teléfono / WhatsApp</span>
+              <input className="cb-input" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Cédula o NIT</span>
+              <input className="cb-input" value={draft.documentId} onChange={(e) => setDraft({ ...draft, documentId: e.target.value })} />
+            </label>
+            <label className="grid gap-1 sm:col-span-2">
+              <span className="cb-muted text-xs font-semibold">Dirección de envío</span>
+              <input className="cb-input" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Barrio</span>
+              <input className="cb-input" value={draft.neighborhood} onChange={(e) => setDraft({ ...draft, neighborhood: e.target.value })} />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Tipo de cliente</span>
+              <select
+                className="cb-input"
+                value={draft.segment}
+                onChange={(e) => setDraft({ ...draft, segment: e.target.value as CustomerProfile["segment"] })}
+              >
+                <option value="Detal">Detal</option>
+                <option value="Mayorista">Mayorista</option>
+                <option value="Empresa / Iglesia">Empresa / Iglesia</option>
+              </select>
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Ciudad</span>
+              <input className="cb-input" value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Departamento</span>
+              <input className="cb-input" value={draft.department} onChange={(e) => setDraft({ ...draft, department: e.target.value })} />
+            </label>
+            <label className="grid gap-1 sm:col-span-2">
+              <span className="cb-muted text-xs font-semibold">Notas del cliente</span>
+              <input className="cb-input" value={draft.notes || ""} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
+            </label>
+          </div>
+
+          {!isNew && (
+            <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-4">
+              <h3 className="text-[14.5px] font-semibold">Pedidos recientes ({custOrders.length})</h3>
+              {custOrders.length === 0 ? (
+                <p className="cb-faint text-xs">Este cliente aún no tiene pedidos registrados.</p>
+              ) : (
+                <div className="grid gap-2">
+                  {custOrders.map((o) => (
+                    <div key={o.id} className="cb-well flex items-center justify-between gap-2 rounded-2xl p-3 text-xs">
+                      <div>
+                        <b className="font-semibold">
+                          {o.id} · {cop(orderTotal(o))}
+                        </b>
+                        <div className="cb-faint mt-0.5">
+                          <StatusDot s={o.status} />
+                        </div>
+                      </div>
+                      <button type="button" className="cb-btn cb-btn-sm" onClick={() => onOpenLabel(o.id)}>
+                        <Printer size={13} /> Etiqueta
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+/* ── Main Shell Component ──────────────────────────────────────────────── */
+export default function CorbelDashboard({
+  storeName: storeProp = DEFAULT_SENDER.storeName,
+  ownerName: ownerProp = DEFAULT_SENDER.ownerName,
+  palette: paletteProp = "mono",
+  theme: themeProp = "light",
+  className = "",
+}: CorbelDashboardProps) {
+  const reduce = useReducedMotion();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+
+  const [theme, setTheme] = useState<CorbelTheme>(themeProp);
+  const [palette, setPalette] = useState<CorbelPalette>(paletteProp);
+  const [view, setView] = useState<View>("dashboard");
+  const [sender, setSender] = useState<SenderConfig>({ ...DEFAULT_SENDER, storeName: storeProp, ownerName: ownerProp });
+  const [products, setProducts] = useState<CatalogProduct[]>(CATALOG_PRODUCTS);
+  const [customers, setCustomers] = useState<CustomerProfile[]>(SEED_CUSTOMERS);
+  const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
+
+  const [openOrderId, setOpenOrderId] = useState<string | null>(null);
+  const [labelOrderId, setLabelOrderId] = useState<string | null>(null);
+  const [newOrderOpen, setNewOrderOpen] = useState(false);
+  const [prefillCust, setPrefillCust] = useState<CustomerProfile | null>(null);
+  const [editCust, setEditCust] = useState<{ data: CustomerProfile; isNew: boolean } | null>(null);
+  const [bell, setBell] = useState(false);
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [hydrated, setHydrated] = useState(false);
+
+  /* Hydrate from localStorage so manual orders & edits persist */
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.orders) setOrders(saved.orders);
+        if (saved.customers) setCustomers(saved.customers);
+        if (saved.sender) setSender(saved.sender);
+        if (saved.products) setProducts(saved.products);
+        if (saved.theme) setTheme(saved.theme);
+        if (saved.palette) setPalette(saved.palette);
+      }
+    } catch {
+      // ignore invalid localStorage
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ orders, customers, sender, products, theme, palette }));
+    } catch {
+      // ignore quota errors
+    }
+  }, [hydrated, orders, customers, sender, products, theme, palette]);
+
+  const toast = useCallback((text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-2), { id, text }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
+  }, []);
+
+  const go = useCallback((v: View) => {
+    setView(v);
+    setBell(false);
+    mainRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  const setThemeTo = (next: CorbelTheme, btn?: HTMLElement | null) => {
+    if (next === theme) return;
+    const flip = () => {
+      if (rootRef.current) rootRef.current.dataset.theme = next;
+      setTheme(next);
+    };
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
+    if (!doc.startViewTransition || reduce || !btn) {
+      flip();
+      return;
+    }
+    const r = btn.getBoundingClientRect();
+    const x = r.left + r.width / 2,
+      y = r.top + r.height / 2;
+    const end = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    doc
+      .startViewTransition(flip)
+      .ready.then(() => {
+        document.documentElement.animate(
+          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${end}px at ${x}px ${y}px)`] },
+          { duration: 560, easing: "cubic-bezier(.65,0,.35,1)", pseudoElement: "::view-transition-new(root)" },
+        );
+      })
+      .catch(() => {});
+  };
+
+  const advanceOrder = (id: string) => {
+    let nextLbl = "";
+    setOrders((os) =>
+      os.map((o) => {
+        if (o.id !== id) return o;
+        const next = FLOW[FLOW.indexOf(o.status) + 1];
+        if (!next) return o;
+        nextLbl = STATUS_LABEL[next].toLowerCase();
+        return { ...o, status: next, history: [...o.history, { status: next, ago: 0, by: sender.ownerName }] };
+      }),
+    );
+    window.setTimeout(() => {
+      if (nextLbl) toast(`Orden ${id} marcada como ${nextLbl}`);
+    }, 0);
+  };
+
+  const updateShipping = (orderId: string, patch: Partial<Order["shipping"]>) => {
+    setOrders((os) => os.map((o) => (o.id === orderId ? { ...o, shipping: { ...o.shipping, ...patch } } : o)));
+  };
+
+  const handleCreateOrder = (order: Order, newCustomer?: CustomerProfile) => {
+    if (newCustomer) setCustomers((cs) => [newCustomer, ...cs]);
+    setOrders((os) => [order, ...os]);
+    toast(`Pedido ${order.id} registrado`);
+    setView("orders");
+    setOpenOrderId(order.id);
+  };
+
+  const handleSaveCustomer = (c: CustomerProfile) => {
+    setCustomers((cs) => {
+      const exists = cs.some((x) => x.id === c.id);
+      return exists ? cs.map((x) => (x.id === c.id ? c : x)) : [c, ...cs];
+    });
+    toast(`Cliente ${c.fullName} guardado`);
+  };
+
+  const handleResetDemo = () => {
+    setOrders(SEED_ORDERS);
+    setCustomers(SEED_CUSTOMERS);
+    setProducts(CATALOG_PRODUCTS);
+    setSender(DEFAULT_SENDER);
+    window.localStorage.removeItem(STORAGE_KEY);
+    toast("Datos iniciales restablecidos");
+  };
+
+  const openOrdersCount = orders.filter(isOpenOrder).length;
+  const nextOrderNumber = useMemo(() => {
+    const nums = orders.map((o) => Number(o.id.replace(/\D/g, "")) || 1048);
+    return Math.max(1048, ...nums) + 1;
+  }, [orders]);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div ref={rootRef} data-theme={theme} data-palette={palette} className={`cb relative isolate min-h-screen w-full min-w-0 overflow-x-clip lg:h-[100dvh] lg:overflow-hidden ${className}`}>
+        <style>{STYLE}</style>
+        <div className="cb-mesh pointer-events-none fixed inset-0 -z-10 overflow-hidden lg:absolute" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
+
+        <div className="relative mx-auto flex w-full max-w-[100rem] flex-col lg:h-full">
+          {/* Floating Left Dock (Desktop) / Bottom Bar (Mobile) */}
+          <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
+            <motion.nav
+              aria-label="Navegación principal"
+              className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-14px_rgba(10,20,30,.55),inset_0_0_0_1px_rgba(255,255,255,.12)] backdrop-blur-xl lg:flex-col lg:p-2"
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.6, ease: EXPO }}
+            >
+              {NAV_PAGES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => go(p.id)}
+                  aria-current={view === p.id ? "page" : undefined}
+                  aria-label={p.label}
+                  className="cb-dock-btn"
+                >
+                  <p.icon size={18} aria-hidden="true" />
+                  {p.id === "orders" && openOrdersCount > 0 && (
+                    <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">
+                      {openOrdersCount}
+                    </span>
+                  )}
+                  <span className="cb-tipr">{p.label}</span>
+                </button>
+              ))}
+              <span className="mx-1 my-2.5 w-px bg-white/15 lg:mx-2.5 lg:my-1 lg:h-px lg:w-auto" aria-hidden="true" />
+              <button
+                type="button"
+                aria-label="Nuevo pedido"
+                onClick={() => {
+                  setPrefillCust(null);
+                  setNewOrderOpen(true);
+                }}
+                className="cb-dock-btn"
+              >
+                <Plus size={18} aria-hidden="true" />
+                <span className="cb-tipr">Nuevo pedido</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Notificaciones de pedidos"
+                aria-expanded={bell}
+                onClick={() => setBell((b) => !b)}
+                className="cb-dock-btn"
+              >
+                <Bell size={18} aria-hidden="true" />
+                {openOrdersCount > 0 && <span className="absolute right-[11px] top-[10px] h-2 w-2 rounded-full bg-[var(--cb-down)]" />}
+                <span className="cb-tipr">Pendientes</span>
+              </button>
+              <button
+                type="button"
+                aria-label={theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro"}
+                onClick={(e) => setThemeTo(theme === "dark" ? "light" : "dark", e.currentTarget)}
+                className="cb-dock-btn"
+              >
+                {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+                <span className="cb-tipr">Tema</span>
+              </button>
+
+              {/* Pending orders popover */}
+              <AnimatePresence>
+                {bell && (
+                  <div className="absolute bottom-[calc(100%+10px)] left-1/2 w-[min(340px,calc(100vw-24px))] -translate-x-1/2 lg:bottom-auto lg:left-[calc(100%+14px)] lg:top-1/2 lg:translate-x-0 lg:-translate-y-1/2">
+                    <motion.div
+                      role="dialog"
+                      aria-label="Pedidos por atender"
+                      className="cb-float overflow-hidden rounded-[22px] text-[var(--cb-text)]"
+                      initial={{ opacity: 0, scale: 0.95, y: 8 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.97, y: 4 }}
+                    >
+                      <div className="flex items-center justify-between border-b border-[var(--cb-line)] px-4 py-3">
+                        <b className="text-sm font-bold">Cola activa ({openOrdersCount})</b>
+                        <button type="button" className="text-xs font-semibold text-[var(--cb-primary-ink)]" onClick={() => setBell(false)}>
+                          Cerrar
+                        </button>
+                      </div>
+                      <ul className="m-0 list-none p-0">
+                        {orders.filter(isOpenOrder).slice(0, 4).map((o) => (
+                          <li key={o.id} className="border-b border-[var(--cb-line)] last:border-b-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBell(false);
+                                setOpenOrderId(o.id);
+                              }}
+                              className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--cb-well)]"
+                            >
+                              <Avatar initials={initialsOf(o.customerName)} hue={o.hue} size={30} />
+                              <span className="min-w-0 flex-1">
+                                <b className="block truncate text-[13px]">{o.id} · {o.customerName}</b>
+                                <small className="cb-faint text-xs">{STATUS_LABEL[o.status]} · {cop(orderTotal(o))}</small>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </motion.div>
+                  </div>
+                )}
+              </AnimatePresence>
+            </motion.nav>
+          </div>
+
+          {/* Top Bar */}
+          <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 px-4 pb-3 pt-4 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-5 lg:pb-5 lg:pl-[104px] lg:pr-7 lg:pt-[22px]">
+            <button type="button" onClick={() => go("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 rounded-[14px] text-left">
+              <span className="grid h-10 w-10 flex-none place-items-center rounded-[13px] bg-[#151515] p-1.5 shadow-sm">
+                <img src="/images/logo_pixel_cnc.svg" alt="PIXEL CNC" className="h-full w-full object-contain" />
+              </span>
+              <span className="grid min-w-0 leading-[1.2]">
+                <b className="truncate text-[17px] font-bold tracking-[-0.02em] max-md:text-[15px]">{sender.storeName}</b>
+                <small className="cb-muted whitespace-nowrap text-xs max-xl:hidden">Panel de pedidos y envíos</small>
+              </span>
+            </button>
+
+            <div className="hidden min-w-0 justify-self-center lg:block">
+              <PillTabs<View>
+                label="Secciones"
+                value={view}
+                onSelect={go}
+                items={[
+                  { id: "dashboard", label: "Resumen" },
+                  { id: "orders", label: "Pedidos", count: openOrdersCount },
+                  { id: "customers", label: "Clientes", count: customers.length },
+                  { id: "settings", label: "Ajustes" },
+                ]}
+              />
+            </div>
+
+            <div className="flex items-center gap-2.5 justify-self-end">
+              <span
+                className="grid h-11 w-11 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]"
+                title={sender.ownerName}
+              >
+                <Avatar initials={initialsOf(sender.ownerName)} hue={24} size={38} />
+              </span>
+            </div>
+          </header>
+
+          {/* Main scrollable content */}
+          <main ref={mainRef} className="cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pl-[104px] lg:pr-7">
+            <div className="mb-5 flex min-h-12 flex-wrap items-center gap-x-6 gap-y-3 max-md:mb-4">
+              <RiseTitle key={view} text={TITLES[view]} />
+              <div
+                className="ml-auto inline-flex h-[34px] items-center gap-[7px] rounded-full bg-[var(--cb-mint)] pl-3 pr-[13px] text-[13px] font-semibold text-[#14202a] [.cb[data-palette=mono][data-theme=dark]_&]:bg-[var(--cb-glass-2)] [.cb[data-palette=mono][data-theme=dark]_&]:text-[var(--cb-text)] [.cb[data-palette=mono]:not([data-theme=dark])_&]:shadow-[inset_0_0_0_1px_var(--cb-line)]"
+                title="Pedidos pendientes, en corte o listos por entregar"
+              >
+                <span className="cb-ping relative h-[7px] w-[7px] rounded-full bg-current" aria-hidden="true" />
+                <Odometer value={openOrdersCount} />
+                <span className="font-medium max-sm:hidden">abiertos</span>
+              </div>
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={view} exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}>
+                {view === "dashboard" && (
+                  <DashboardView
+                    orders={orders}
+                    storeName={sender.storeName}
+                    onGo={go}
+                    onNewOrder={() => {
+                      setPrefillCust(null);
+                      setNewOrderOpen(true);
+                    }}
+                    toast={toast}
+                  />
+                )}
+                {view === "orders" && (
+                  <OrdersView
+                    orders={orders}
+                    onOpen={setOpenOrderId}
+                    onLabel={setLabelOrderId}
+                    onNewOrder={() => {
+                      setPrefillCust(null);
+                      setNewOrderOpen(true);
+                    }}
+                  />
+                )}
+                {view === "customers" && (
+                  <CustomersView
+                    customers={customers}
+                    orders={orders}
+                    onSelectCustomer={(c) => setEditCust({ data: c, isNew: false })}
+                    onNewCustomer={() =>
+                      setEditCust({
+                        isNew: true,
+                        data: {
+                          id: `c-${Date.now().toString(36)}`,
+                          fullName: "",
+                          phone: "",
+                          documentId: "",
+                          address: "",
+                          neighborhood: "",
+                          city: "Bucaramanga",
+                          department: "Santander",
+                          segment: "Detal",
+                          hue: Math.floor(Math.random() * 340),
+                        },
+                      })
+                    }
+                    onNewOrderFor={(c) => {
+                      setPrefillCust(c);
+                      setNewOrderOpen(true);
+                    }}
+                  />
+                )}
+                {view === "settings" && (
+                  <SettingsView
+                    sender={sender}
+                    onSaveSender={setSender}
+                    products={products}
+                    onUpdatePrice={(id, price, wp) =>
+                      setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, price, wholesalePrice: wp } : x)))
+                    }
+                    theme={theme}
+                    palette={palette}
+                    onTheme={setThemeTo}
+                    onPalette={setPalette}
+                    onResetDemo={handleResetDemo}
+                    toast={toast}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
+
+        {/* Sheets & Shipping Label Modal */}
+        <OrderSheet
+          order={orders.find((o) => o.id === openOrderId) ?? null}
+          onClose={() => setOpenOrderId(null)}
+          onAdvance={advanceOrder}
+          onOpenLabel={(id) => {
+            setOpenOrderId(null);
+            setLabelOrderId(id);
+          }}
+        />
+
+        <CustomerSheet
+          customer={editCust?.data ?? null}
+          isNew={editCust?.isNew ?? false}
+          orders={orders}
+          onClose={() => setEditCust(null)}
+          onSave={handleSaveCustomer}
+          onNewOrder={(c) => {
+            setEditCust(null);
+            setPrefillCust(c);
+            setNewOrderOpen(true);
+          }}
+          onOpenLabel={(id) => {
+            setEditCust(null);
+            setLabelOrderId(id);
+          }}
+        />
+
+        <NewOrderSheet
+          open={newOrderOpen}
+          onClose={() => setNewOrderOpen(false)}
+          products={products}
+          customers={customers}
+          prefillCustomer={prefillCust}
+          nextOrderNumber={nextOrderNumber}
+          defaultCarrier={sender.defaultCarrier}
+          onCreate={handleCreateOrder}
+        />
+
+        <ShippingLabelModal
+          order={orders.find((o) => o.id === labelOrderId) ?? null}
+          sender={sender}
+          onClose={() => setLabelOrderId(null)}
+          onUpdateShipping={updateShipping}
+          toast={toast}
+        />
+
+        {/* Toasts */}
+        <div className="pointer-events-none fixed inset-x-3 bottom-[92px] z-[90] grid justify-items-center gap-2 lg:bottom-[18px]" role="status" aria-live="polite">
+          <AnimatePresence>
+            {toasts.map((t) => (
+              <motion.div
+                key={t.id}
+                layout
+                className="pointer-events-auto flex max-w-[min(400px,calc(100vw-36px))] items-center gap-2.5 rounded-full bg-[var(--cb-pill)] py-2.5 pl-2.5 pr-4 text-[13.5px] font-semibold text-[var(--cb-on-pill)] shadow-[var(--cb-shadow-pop)]"
+                initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              >
+                <span className="grid h-[26px] w-[26px] flex-none place-items-center rounded-full bg-[var(--cb-mint)] text-[#14202a]">
+                  <Check size={14} strokeWidth={2.4} />
+                </span>
+                {t.text}
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+      </div>
+    </MotionConfig>
+  );
+}

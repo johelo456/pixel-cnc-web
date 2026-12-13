@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="133 166 771 552" role="img" aria-label="PIXEL CNC">
+  <defs>
+    <filter id="cncShadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12"/>
+      <feOffset dx="0" dy="11" result="offsetblur"/>
+      <feFlood flood-color="#000000" flood-opacity="0.64"/>
+      <feComposite in2="offsetblur" operator="in"/>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g fill="#F75A01" fill-rule="evenodd">
+    <path d="M 143.5 176 L 247 176 A 70.5 78 0 0 1 317.5 254 L 317.5 422 A 70.5 78 0 0 1 247 500 L 214.5 500 L 214.5 708 L 143.5 708 Z M 214.5 238 L 214.5 438 L 223.5 438 A 23 27 0 0 0 246.5 411 L 246.5 265 A 23 27 0 0 0 223.5 238 Z"/>
+    <path d="M 338 176 H 405.5 V 708 H 338 Z"/>
+    <path d="M 420.5 176 H 490 L 513 366 L 536.5 176 H 605 L 558.5 438 L 605.5 708 H 535 L 511.5 495 L 488.5 708 H 418.5 L 466 438 Z"/>
+    <path d="M 619.5 176 H 750 V 238 H 687 V 403 H 741 V 462.5 H 687 V 646.5 H 750 V 708 H 619.5 Z"/>
+    <path d="M 770 176 H 838 V 646.5 H 894 V 708 H 770 Z"/>
+  </g>
+  <g fill="#FFFFFF" filter="url(#cncShadow)">
+    <path d="M 417.5 405.0 A 96.1 97.5 0 1 0 417.5 481.0 L 370.5 470.0 A 47.3 52.5 0 1 1 370.5 415.5 Z"/>
+    <path d="M 430 349 H 478 L 545 452 V 349 H 593 V 536 H 546 L 479 434 V 536 H 430 Z"/>
+    <path d="M 787.3 405.0 A 96.1 97.5 0 1 0 787.3 481.0 L 740.3 470.0 A 47.3 52.5 0 1 1 740.3 415.5 Z"/>
+  </g>
+</svg>
