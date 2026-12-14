@@ -1166,7 +1166,8 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
     }))
     .sort((a, b) => b.value - a.value)
     .slice(0, 5);
-  const grandTotal = Math.max(1, totals.reduce((a, b) => a + b.value, 0));
+  const rawTotal = totals.reduce((a, b) => a + b.value, 0);
+  const grandTotal = Math.max(1, rawTotal);
   let acc = 0;
   const segs = totals.map((p) => {
     const len = (p.value / grandTotal) * 100;
@@ -1188,7 +1189,7 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
       <div className="grid grid-cols-[minmax(0,1fr)_164px] items-center gap-4 max-sm:grid-cols-1">
         <div className="min-w-0">
           <p className="text-[24px] font-semibold leading-[1.1] tracking-[-0.025em]">
-            <Count value={grandTotal} format={cop} duration={1} />
+            <Count value={rawTotal} format={cop} duration={1} />
           </p>
           <p className="cb-faint mt-1 text-[12.5px]">Subtotal productos · {orders.length} órdenes</p>
           <ul className="m-0 mt-3 grid list-none gap-0.5 p-0">

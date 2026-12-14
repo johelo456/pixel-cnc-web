@@ -18,11 +18,14 @@ Aplicación web móvil-first construida con **Next.js 15 (App Router)**, **React
 - **Productos y Categorías:** CRUD completo con subida de fotos optimizadas a **Supabase Storage**, múltiples tamaños/variantes con foto propia, creación de categorías, modo de precio/cotización (`Precio fijo`, `Detal + Mayorista`, `Por cotización`) y selector de **formato y ubicación en la tienda**.
 - **Clientes y Ajustes:** directorio privado de clientes, remitente para etiquetas, temas claro/oscuro, 4 paletas de color y cambio de contraseña de administrador.
 
-## 3. Configuración de Supabase y Despliegue (Netlify)
+## 3. Configuración de Supabase y Despliegue (Cloudflare Pages)
 
 1. Crea un archivo `.env.local` copiando `.env.example` con tu `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 2. Ejecuta el contenido de `supabase/schema.sql` una sola vez en **Supabase → SQL Editor → Run**.
-3. Para desplegar gratis sin Vercel, conecta el repositorio en **Netlify**, añade las mismas dos variables de entorno y despliega.
+3. Para desplegar gratis y sin marcas de agua, conecta el repositorio en **Cloudflare Pages** con:
+   - **Build command:** `npm run build`
+   - **Build output directory:** `out`
+   - **Variables de entorno:** `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 
 ## Ejecutar en local
 
