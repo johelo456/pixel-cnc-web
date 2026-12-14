@@ -1,8 +1,22 @@
 {
   "name": "pixel-cnc",
+  "main": "cloudflare/keep-alive-worker.js",
   "compatibility_date": "2026-12-14",
+  "keep_vars": true,
+  "workers_dev": true,
+  "preview_urls": true,
   "assets": {
     "directory": "./out",
+    "binding": "ASSETS",
     "not_found_handling": "404-page"
+  },
+  "triggers": {
+    "crons": ["0 13 */2 * *"]
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   }
 }
