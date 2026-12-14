@@ -2,28 +2,50 @@
 
 import { useState, type FormEvent } from "react";
 import { motion } from "motion/react";
-import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Cloud, Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
 import type { AdminAuthConfig } from "@/lib/pixel-cnc-data";
+import { isSupabaseConfigured } from "@/lib/supabase-client";
+import { signInSupabaseAdmin } from "@/lib/supabase-api";
 
 interface AdminAuthGateProps {
   credentials: AdminAuthConfig;
   storeName: string;
-  onSuccess: (remember: boolean) => void;
+  onSuccess: (remember: boolean, email?: string) => void;
 }
 
 export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGateProps) {
+  const cloudMode = isSupabaseConfigured();
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setError("");
+
+    if (!user.trim() || !pass.trim()) {
+      setError(cloudMode ? "Ingresa tu correo y contraseña." : "Ingresa usuario y contraseña.");
+      return;
+    }
+
+    if (cloudMode) {
+      setLoading(true);
+      const res = await signInSupabaseAdmin(user.trim(), pass);
+      setLoading(false);
+      if (res.ok) {
+        onSuccess(true, res.email);
+      } else {
+        setError(res.error || "Correo o contraseña incorrectos.");
+      }
+      return;
+    }
+
+    // Offline local fallback (only when Supabase env vars are absent)
     const u = user.trim().toLowerCase();
-    const p = pass.trim();
-    if (u === credentials.username.trim().toLowerCase() && p === credentials.password) {
-      setError("");
+    if (u === credentials.username.trim().toLowerCase() && pass.trim() === credentials.password) {
       onSuccess(remember);
     } else {
       setError("Usuario o contraseña incorrectos. Verifica tus datos de acceso.");
@@ -58,7 +80,15 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
             <ArrowLeft size={14} /> Volver a la tienda
           </a>
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#5f5f5c]">
-            <ShieldCheck size={14} className="text-[#F75A01]" /> Acceso privado
+            {cloudMode ? (
+              <>
+                <Cloud size={14} className="text-emerald-600" /> Supabase Auth
+              </>
+            ) : (
+              <>
+                <ShieldCheck size={14} className="text-[#F75A01]" /> Acceso privado
+              </>
+            )}
           </span>
         </div>
 
@@ -75,13 +105,17 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
 
           <form onSubmit={handleSubmit} className="mt-5 grid gap-4">
             <label className="grid gap-1.5">
-              <span className="text-xs font-semibold text-[#4f4f4c]">Usuario del administrador</span>
+              <span className="text-xs font-semibold text-[#4f4f4c]">
+                {cloudMode ? "Correo del administrador" : "Usuario del administrador"}
+              </span>
               <input
-                autoComplete="username"
+                type={cloudMode ? "email" : "text"}
+                autoComplete={cloudMode ? "email" : "username"}
                 className="h-11 w-full rounded-2xl border border-black/15 bg-white px-4 text-sm font-medium outline-none transition focus:border-[#121212] focus:ring-2 focus:ring-black/10"
-                placeholder="Ej: josue"
+                placeholder={cloudMode ? "correo@ejemplo.com" : "Ej: josue"}
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
+                disabled={loading}
               />
             </label>
 
@@ -95,6 +129,7 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
                   placeholder="••••••••"
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
+                  disabled={loading}
                 />
                 <button
                   type="button"
@@ -107,15 +142,17 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
               </div>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#4f4f4c]">
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-                className="h-4 w-4 accent-[#121212]"
-              />
-              Mantener sesión abierta en este dispositivo
-            </label>
+            {!cloudMode && (
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#4f4f4c]">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                  className="h-4 w-4 accent-[#121212]"
+                />
+                Mantener sesión abierta en este dispositivo
+              </label>
+            )}
 
             {error && (
               <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">
@@ -125,37 +162,42 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
 
             <button
               type="submit"
-              className="mt-1 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#121212] text-sm font-bold text-white shadow-md transition hover:bg-[#F75A01] active:scale-[0.99] cursor-pointer"
+              disabled={loading}
+              className="mt-1 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#121212] text-sm font-bold text-white shadow-md transition hover:bg-[#F75A01] active:scale-[0.99] disabled:opacity-60 cursor-pointer"
             >
-              <Lock size={15} />
-              Ingresar al panel
+              {loading ? <Loader2 size={16} className="animate-spin" /> : <Lock size={15} />}
+              {loading ? "Verificando acceso..." : "Ingresar al panel"}
             </button>
           </form>
 
-          {/* Subtle default credentials card for easy first-time onboarding */}
-          <div className="mt-5 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] text-[#555552] ring-1 ring-black/[0.05]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#121212]">
-                <KeyRound size={13} className="text-[#F75A01]" /> Acceso inicial configurado
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setUser(credentials.username);
-                  setPass(credentials.password);
-                  setError("");
-                }}
-                className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#121212] shadow-sm ring-1 ring-black/10 hover:bg-black hover:text-white transition cursor-pointer"
-              >
-                Autocompletar
-              </button>
-            </div>
-            <p className="mt-1 leading-relaxed">
-              Usuario: <b className="text-[#121212]">{credentials.username}</b> · Clave:{" "}
-              <b className="text-[#121212]">{credentials.password}</b>
-              <span className="block text-[10.5px] opacity-80">Puedes cambiarla en cualquier momento desde Ajustes.</span>
+          {cloudMode ? (
+            <p className="mt-4 text-center text-[11.5px] text-[#636360]">
+              Inicia sesión con el usuario administrador creado en <b>Supabase Authentication</b>.
             </p>
-          </div>
+          ) : (
+            <div className="mt-5 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] text-[#555552] ring-1 ring-black/[0.05]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#121212]">
+                  <KeyRound size={13} className="text-[#F75A01]" /> Modo local (sin Supabase)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUser(credentials.username);
+                    setPass(credentials.password);
+                    setError("");
+                  }}
+                  className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#121212] shadow-sm ring-1 ring-black/10 hover:bg-black hover:text-white transition cursor-pointer"
+                >
+                  Autocompletar
+                </button>
+              </div>
+              <p className="mt-1 leading-relaxed">
+                Usuario: <b className="text-[#121212]">{credentials.username}</b> · Clave:{" "}
+                <b className="text-[#121212]">{credentials.password}</b>
+              </p>
+            </div>
+          )}
         </div>
       </motion.div>
     </div>

@@ -28,7 +28,8 @@ import {
   type ProductVariant,
   type SenderConfig,
 } from "@/lib/pixel-cnc-data";
-import { appendWebOrderToStore, loadPixelStore, nextOrderNumberFrom } from "@/lib/store-sync";
+import { loadPixelStore, nextOrderNumberFrom } from "@/lib/store-sync";
+import { submitWebOrderToCloud } from "@/lib/supabase-api";
 import DepotOrderButton from "@/components/ui/depot-order-button";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -177,8 +178,13 @@ export function CartCheckoutSheet({
       history: [{ status: "pendiente", ago: 0, by: "Catálogo web" }],
     };
 
-    appendWebOrderToStore(order, customer);
     setCreatedOrder(order);
+    // Persist directly to Supabase via secure RPC (falls back to localStorage if SQL schema not yet run)
+    submitWebOrderToCloud(order, customer).then(({ orderId }) => {
+      if (orderId && orderId !== order.id) {
+        setCreatedOrder((cur) => (cur ? { ...cur, id: orderId } : { ...order, id: orderId }));
+      }
+    });
   };
 
   const handleAnimationComplete = () => {

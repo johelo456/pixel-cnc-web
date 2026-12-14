@@ -28,6 +28,9 @@ import {
   Bell,
   Check,
   Clock,
+  Cloud,
+  CloudOff,
+  Database,
   Download,
   ExternalLink,
   Globe,
@@ -41,6 +44,7 @@ import {
   Phone,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
@@ -105,6 +109,25 @@ import { ShippingLabelModal } from "@/components/ui/shipping-label-modal";
 import { NewOrderSheet } from "@/components/ui/new-order-sheet";
 import { ProductsManager } from "@/components/ui/products-manager";
 import { AdminAuthGate } from "@/components/ui/admin-auth-gate";
+import { isSupabaseConfigured } from "@/lib/supabase-client";
+import {
+  addCategoryCloud,
+  deleteCategoryCloud,
+  deleteOrderCloud,
+  deleteProductCloud,
+  fetchAdminDataFromCloud,
+  getSupabaseAdminSession,
+  saveStoreSettingsCloud,
+  seedDemoOrdersToCloud,
+  signOutSupabaseAdmin,
+  subscribeToCloudOrders,
+  updateSupabaseAdminPassword,
+  upsertCustomerCloud,
+  upsertOrderCloud,
+  upsertProductCloud,
+} from "@/lib/supabase-api";
+
+export type CloudStatus = "local" | "connected" | "schema-missing";
 
 export type CorbelPalette = "mono" | "pastel" | "ocean" | "sage";
 export type CorbelTheme = "light" | "dark";
@@ -1768,6 +1791,12 @@ function SettingsView({
   onTheme,
   onPalette,
   onResetDemo,
+  cloudStatus,
+  adminEmail,
+  ordersCount,
+  cloudSyncing,
+  onSyncCloud,
+  onSeedDemoOrdersCloud,
   toast,
 }: {
   sender: SenderConfig;
@@ -1781,17 +1810,98 @@ function SettingsView({
   onTheme: (t: CorbelTheme, el?: HTMLElement | null) => void;
   onPalette: (p: CorbelPalette) => void;
   onResetDemo: () => void;
+  cloudStatus: CloudStatus;
+  adminEmail?: string;
+  ordersCount: number;
+  cloudSyncing: boolean;
+  onSyncCloud: () => void;
+  onSeedDemoOrdersCloud: () => void;
   toast: (t: string) => void;
 }) {
+  const cloudMode = isSupabaseConfigured();
   const [draft, setDraft] = useState<SenderConfig>(sender);
   const [authDraft, setAuthDraft] = useState<AdminAuthConfig>(adminAuth);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPass, setSavingPass] = useState(false);
+
   useEffect(() => setDraft(sender), [sender]);
   useEffect(() => setAuthDraft(adminAuth), [adminAuth]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(sender);
   const authDirty = JSON.stringify(authDraft) !== JSON.stringify(adminAuth);
 
+  const handleUpdateCloudPass = async () => {
+    if (newPassword.length < 6) {
+      toast("La contraseña debe tener al menos 6 caracteres");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast("Las contraseñas no coinciden");
+      return;
+    }
+    setSavingPass(true);
+    const res = await updateSupabaseAdminPassword(newPassword);
+    setSavingPass(false);
+    if (res.ok) {
+      setNewPassword("");
+      setConfirmPassword("");
+      toast("Contraseña de Supabase actualizada");
+    } else {
+      toast(res.error || "No se pudo actualizar la contraseña");
+    }
+  };
+
   return (
     <div className="grid gap-4 pb-6">
+      {/* Estado de base de datos Supabase */}
+      <section className="cb-pane grid gap-3.5 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span
+              className={`grid h-10 w-10 flex-none place-items-center rounded-2xl ${
+                cloudStatus === "connected"
+                  ? "bg-[var(--cb-up-soft)] text-[var(--cb-up)]"
+                  : cloudStatus === "schema-missing"
+                    ? "bg-[var(--cb-warn-soft)] text-[var(--cb-warn)]"
+                    : "cb-well cb-muted"
+              }`}
+            >
+              {cloudStatus === "connected" ? <Cloud size={18} /> : cloudStatus === "schema-missing" ? <Database size={18} /> : <CloudOff size={18} />}
+            </span>
+            <div>
+              <h2 className="text-[16px] font-semibold leading-tight">
+                {cloudStatus === "connected"
+                  ? "Base de datos Supabase conectada en vivo"
+                  : cloudStatus === "schema-missing"
+                    ? "Supabase conectado — falta ejecutar schema.sql"
+                    : "Almacenamiento local del navegador"}
+              </h2>
+              <p className="cb-faint mt-0.5 text-[12.5px]">
+                {cloudStatus === "connected"
+                  ? `Pedidos, clientes y fotos protegidos con RLS · Sesión: ${adminEmail || "Administrador"}`
+                  : cloudStatus === "schema-missing"
+                    ? "Copia y ejecuta el archivo supabase/schema.sql en el SQL Editor de tu proyecto Supabase."
+                    : "Configura las variables NEXT_PUBLIC_SUPABASE_* para sincronizar entre dispositivos."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {cloudMode && (
+              <button type="button" className="cb-btn cb-btn-sm" onClick={onSyncCloud} disabled={cloudSyncing}>
+                <RefreshCw size={14} className={cloudSyncing ? "animate-spin" : ""} />
+                {cloudSyncing ? "Sincronizando..." : "Sincronizar"}
+              </button>
+            )}
+            {cloudStatus === "connected" && ordersCount === 0 && (
+              <button type="button" className="cb-btn cb-btn-sm cb-btn-ink" onClick={onSeedDemoOrdersCloud}>
+                <Plus size={14} /> Cargar pedidos de ejemplo
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* Remitente para etiquetas de envío */}
       <section className="cb-pane grid gap-4 p-5">
         <header>
@@ -1920,48 +2030,98 @@ function SettingsView({
           <KeyRound size={17} className="cb-muted" />
           <div>
             <h2 className="text-[17px] font-semibold">Seguridad de acceso (Login)</h2>
-            <p className="cb-faint text-[13px]">Usuario y contraseña requeridos para entrar al panel administrativo.</p>
+            <p className="cb-faint text-[13px]">
+              {cloudMode
+                ? `Acceso protegido con Supabase Authentication (${adminEmail || "usuario verificado"}).`
+                : "Usuario y contraseña requeridos para entrar al panel administrativo."}
+            </p>
           </div>
         </header>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1">
-            <span className="cb-muted text-xs font-semibold">Usuario administrador</span>
-            <input
-              className="cb-input"
-              value={authDraft.username}
-              onChange={(e) => setAuthDraft({ ...authDraft, username: e.target.value })}
-            />
-          </label>
-          <label className="grid gap-1">
-            <span className="cb-muted text-xs font-semibold">Contraseña</span>
-            <input
-              type="text"
-              className="cb-input"
-              value={authDraft.password}
-              onChange={(e) => setAuthDraft({ ...authDraft, password: e.target.value })}
-            />
-          </label>
-        </div>
-        {authDirty && (
-          <div className="flex justify-end gap-2">
-            <button type="button" className="cb-btn cb-btn-ghost" onClick={() => setAuthDraft(adminAuth)}>
-              Cancelar
-            </button>
-            <button
-              type="button"
-              className="cb-btn cb-btn-ink"
-              onClick={() => {
-                if (!authDraft.username.trim() || !authDraft.password.trim()) {
-                  toast("Usuario y contraseña no pueden quedar vacíos");
-                  return;
-                }
-                onSaveAuth({ username: authDraft.username.trim(), password: authDraft.password.trim() });
-                toast("Credenciales de acceso actualizadas");
-              }}
-            >
-              Guardar acceso
-            </button>
-          </div>
+        {cloudMode ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1">
+                <span className="cb-muted text-xs font-semibold">Nueva contraseña (mín. 6 caracteres)</span>
+                <input
+                  type="password"
+                  className="cb-input"
+                  placeholder="••••••••"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </label>
+              <label className="grid gap-1">
+                <span className="cb-muted text-xs font-semibold">Confirmar nueva contraseña</span>
+                <input
+                  type="password"
+                  className="cb-input"
+                  placeholder="••••••••"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </label>
+            </div>
+            {(newPassword || confirmPassword) && (
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  className="cb-btn cb-btn-ghost"
+                  onClick={() => {
+                    setNewPassword("");
+                    setConfirmPassword("");
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button type="button" className="cb-btn cb-btn-ink" disabled={savingPass} onClick={handleUpdateCloudPass}>
+                  {savingPass ? "Guardando..." : "Actualizar contraseña"}
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1">
+                <span className="cb-muted text-xs font-semibold">Usuario administrador</span>
+                <input
+                  className="cb-input"
+                  value={authDraft.username}
+                  onChange={(e) => setAuthDraft({ ...authDraft, username: e.target.value })}
+                />
+              </label>
+              <label className="grid gap-1">
+                <span className="cb-muted text-xs font-semibold">Contraseña</span>
+                <input
+                  type="text"
+                  className="cb-input"
+                  value={authDraft.password}
+                  onChange={(e) => setAuthDraft({ ...authDraft, password: e.target.value })}
+                />
+              </label>
+            </div>
+            {authDirty && (
+              <div className="flex justify-end gap-2">
+                <button type="button" className="cb-btn cb-btn-ghost" onClick={() => setAuthDraft(adminAuth)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="cb-btn cb-btn-ink"
+                  onClick={() => {
+                    if (!authDraft.username.trim() || !authDraft.password.trim()) {
+                      toast("Usuario y contraseña no pueden quedar vacíos");
+                      return;
+                    }
+                    onSaveAuth({ username: authDraft.username.trim(), password: authDraft.password.trim() });
+                    toast("Credenciales de acceso actualizadas");
+                  }}
+                >
+                  Guardar acceso
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 
@@ -1972,9 +2132,11 @@ function SettingsView({
             <h2 className="text-[17px] font-semibold">Lista de precios base PIXEL CNC</h2>
             <p className="cb-faint text-[13px]">Usada automáticamente al crear pedidos manuales con cálculo mayorista.</p>
           </div>
-          <button type="button" className="cb-btn cb-btn-sm" onClick={onResetDemo}>
-            <RotateCcw size={14} /> Restablecer datos iniciales
-          </button>
+          {cloudStatus !== "connected" && (
+            <button type="button" className="cb-btn cb-btn-sm" onClick={onResetDemo}>
+              <RotateCcw size={14} /> Restablecer datos iniciales
+            </button>
+          )}
         </header>
         <div className="grid gap-2 sm:grid-cols-2">
           {products.map((p) => (
@@ -2409,6 +2571,11 @@ export default function CorbelDashboard({
   const [customers, setCustomers] = useState<CustomerProfile[]>(SEED_CUSTOMERS);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
   const [authenticated, setAuthenticated] = useState(false);
+  const [adminEmail, setAdminEmail] = useState<string | undefined>(undefined);
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>("local");
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const cloudConnectedRef = useRef(false);
+  const lastLocalOrderWriteRef = useRef(0);
 
   const [openOrderId, setOpenOrderId] = useState<string | null>(null);
   const [labelOrderId, setLabelOrderId] = useState<string | null>(null);
@@ -2420,8 +2587,56 @@ export default function CorbelDashboard({
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [hydrated, setHydrated] = useState(false);
 
-  /* Hydrate from shared store & check saved login session */
   useEffect(() => {
+    cloudConnectedRef.current = cloudStatus === "connected";
+  }, [cloudStatus]);
+
+  const toast = useCallback((text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-2), { id, text }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3000);
+  }, []);
+
+  const loadFromCloud = useCallback(
+    async (showFeedback = false) => {
+      if (!isSupabaseConfigured()) {
+        setCloudStatus("local");
+        return;
+      }
+      setCloudSyncing(true);
+      const res = await fetchAdminDataFromCloud();
+      setCloudSyncing(false);
+      if (!res) return;
+
+      if (res.schemaMissing) {
+        setCloudStatus("schema-missing");
+        if (showFeedback) toast("Ejecuta supabase/schema.sql en Supabase para activar la base de datos");
+        return;
+      }
+
+      if (res.connected) {
+        setCloudStatus("connected");
+        setOrders(res.orders);
+        setCustomers(res.customers);
+        setProducts(res.products);
+        setCategories(res.categories);
+        setSender(res.sender);
+        if (res.theme) setTheme(res.theme);
+        if (res.palette) setPalette(res.palette);
+
+        if (res.seededCatalog) {
+          toast("Catálogo PIXEL CNC sincronizado en Supabase");
+        } else if (showFeedback) {
+          toast("Datos sincronizados con Supabase");
+        }
+      }
+    },
+    [toast],
+  );
+
+  /* Hydrate local cache & check real Supabase Auth session (or local fallback) */
+  useEffect(() => {
+    let active = true;
     const saved = loadPixelStore();
     setOrders(saved.orders);
     setCustomers(saved.customers);
@@ -2432,20 +2647,48 @@ export default function CorbelDashboard({
     if (saved.theme) setTheme(saved.theme);
     if (saved.palette) setPalette(saved.palette);
 
-    try {
-      const ok =
-        window.sessionStorage.getItem(AUTH_SESSION_KEY) === "1" ||
-        window.localStorage.getItem(AUTH_SESSION_KEY) === "1";
-      setAuthenticated(ok);
-    } catch {
-      // ignore storage errors
+    if (isSupabaseConfigured()) {
+      void getSupabaseAdminSession().then((sess) => {
+        if (!active) return;
+        setAuthenticated(sess.authenticated);
+        setAdminEmail(sess.email);
+        setHydrated(true);
+      });
+    } else {
+      try {
+        const ok =
+          window.sessionStorage.getItem(AUTH_SESSION_KEY) === "1" ||
+          window.localStorage.getItem(AUTH_SESSION_KEY) === "1";
+        setAuthenticated(ok);
+      } catch {
+        // ignore storage errors
+      }
+      setHydrated(true);
     }
-    setHydrated(true);
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  /* Listen for live orders placed from the customer storefront (other tabs or storefront events ONLY — never self-echo!) */
+  /* Once authenticated in cloud mode, load live Postgres tables & listen for Realtime orders */
+  useEffect(() => {
+    if (!hydrated || !authenticated || !isSupabaseConfigured()) return;
+    void loadFromCloud(false);
+
+    const unsubscribe = subscribeToCloudOrders(() => {
+      void loadFromCloud(false);
+      if (Date.now() - lastLocalOrderWriteRef.current > 3000) {
+        toast("Nuevo pedido recibido en vivo");
+      }
+    });
+    return () => unsubscribe();
+  }, [hydrated, authenticated, loadFromCloud, toast]);
+
+  /* Listen for live orders placed from the customer storefront (local mode / same browser tabs) */
   useEffect(() => {
     const syncFromStore = () => {
+      if (cloudConnectedRef.current) return;
       const latest = loadPixelStore();
       setOrders(latest.orders);
       setCustomers(latest.customers);
@@ -2476,12 +2719,6 @@ export default function CorbelDashboard({
     );
   }, [hydrated, orders, customers, products, categories, sender, adminAuth, theme, palette]);
 
-  const toast = useCallback((text: string) => {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t.slice(-2), { id, text }]);
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
-  }, []);
-
   const go = useCallback((v: View) => {
     setView(v);
     setBell(false);
@@ -2493,6 +2730,7 @@ export default function CorbelDashboard({
     const flip = () => {
       if (rootRef.current) rootRef.current.dataset.theme = next;
       setTheme(next);
+      if (cloudConnectedRef.current) void saveStoreSettingsCloud(sender, next, palette);
     };
     const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
     if (!doc.startViewTransition || reduce || !btn) {
@@ -2514,28 +2752,54 @@ export default function CorbelDashboard({
       .catch(() => {});
   };
 
+  const handlePaletteChange = (p: CorbelPalette) => {
+    setPalette(p);
+    if (cloudConnectedRef.current) void saveStoreSettingsCloud(sender, theme, p);
+  };
+
+  const handleSaveSender = (s: SenderConfig) => {
+    setSender(s);
+    if (cloudConnectedRef.current) void saveStoreSettingsCloud(s, theme, palette);
+  };
+
   const advanceOrder = (id: string) => {
-    let nextLbl = "";
-    setOrders((os) =>
-      os.map((o) => {
-        if (o.id !== id) return o;
-        const next = FLOW[FLOW.indexOf(o.status) + 1];
-        if (!next) return o;
-        nextLbl = STATUS_LABEL[next].toLowerCase();
-        return { ...o, status: next, history: [...o.history, { status: next, ago: 0, by: sender.ownerName }] };
-      }),
-    );
-    window.setTimeout(() => {
-      if (nextLbl) toast(`Orden ${id} marcada como ${nextLbl}`);
-    }, 0);
+    const target = orders.find((o) => o.id === id);
+    if (!target) return;
+    const next = FLOW[FLOW.indexOf(target.status) + 1];
+    if (!next) return;
+    const updated: Order = {
+      ...target,
+      status: next,
+      history: [...target.history, { status: next, ago: 0, by: sender.ownerName }],
+    };
+    setOrders((os) => os.map((o) => (o.id === id ? updated : o)));
+    if (cloudConnectedRef.current) {
+      lastLocalOrderWriteRef.current = Date.now();
+      void upsertOrderCloud(updated);
+    }
+    toast(`Orden ${id} marcada como ${STATUS_LABEL[next].toLowerCase()}`);
   };
 
   const updateShipping = (orderId: string, patch: Partial<Order["shipping"]>) => {
-    setOrders((os) => os.map((o) => (o.id === orderId ? { ...o, shipping: { ...o.shipping, ...patch } } : o)));
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const updated: Order = { ...target, shipping: { ...target.shipping, ...patch } };
+    setOrders((os) => os.map((o) => (o.id === orderId ? updated : o)));
+    if (cloudConnectedRef.current) {
+      lastLocalOrderWriteRef.current = Date.now();
+      void upsertOrderCloud(updated);
+    }
   };
 
   const toggleOrderPaid = (orderId: string) => {
-    setOrders((os) => os.map((o) => (o.id === orderId ? { ...o, paymentPaid: !o.paymentPaid } : o)));
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const updated: Order = { ...target, paymentPaid: !target.paymentPaid };
+    setOrders((os) => os.map((o) => (o.id === orderId ? updated : o)));
+    if (cloudConnectedRef.current) {
+      lastLocalOrderWriteRef.current = Date.now();
+      void upsertOrderCloud(updated);
+    }
     toast(`Estado de pago actualizado para ${orderId}`);
   };
 
@@ -2544,12 +2808,21 @@ export default function CorbelDashboard({
     if (openOrderId === order.id) setOpenOrderId(null);
     if (labelOrderId === order.id) setLabelOrderId(null);
     setConfirmDeleteOrder(null);
+    if (cloudConnectedRef.current) {
+      lastLocalOrderWriteRef.current = Date.now();
+      void deleteOrderCloud(order.id);
+    }
     toast(`Orden ${order.id} eliminada`);
   };
 
   const handleCreateOrder = (order: Order, newCustomer?: CustomerProfile) => {
     if (newCustomer) setCustomers((cs) => [newCustomer, ...cs]);
     setOrders((os) => [order, ...os]);
+    if (cloudConnectedRef.current) {
+      lastLocalOrderWriteRef.current = Date.now();
+      if (newCustomer) void upsertCustomerCloud(newCustomer);
+      void upsertOrderCloud(order);
+    }
     toast(`Pedido ${order.id} registrado`);
     setView("orders");
     setOpenOrderId(order.id);
@@ -2560,6 +2833,7 @@ export default function CorbelDashboard({
       const exists = cs.some((x) => x.id === c.id);
       return exists ? cs.map((x) => (x.id === c.id ? c : x)) : [c, ...cs];
     });
+    if (cloudConnectedRef.current) void upsertCustomerCloud(c);
     toast(`Cliente ${c.fullName} guardado`);
   };
 
@@ -2575,46 +2849,82 @@ export default function CorbelDashboard({
     toast("Datos iniciales restablecidos");
   };
 
+  const handleSeedDemoOrdersCloud = async () => {
+    lastLocalOrderWriteRef.current = Date.now();
+    const ok = await seedDemoOrdersToCloud();
+    if (ok) {
+      await loadFromCloud(false);
+      toast("Pedidos de ejemplo cargados en Supabase");
+    } else {
+      toast("No se pudieron cargar los pedidos de ejemplo");
+    }
+  };
+
   const handleSaveProduct = (prod: CatalogProduct) => {
     setProducts((ps) => {
       const exists = ps.some((x) => x.id === prod.id);
       return exists ? ps.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...ps];
     });
+    if (cloudConnectedRef.current) void upsertProductCloud(prod);
   };
 
   const handleDeleteProduct = (id: string) => {
     setProducts((ps) => ps.filter((x) => x.id !== id));
+    if (cloudConnectedRef.current) void deleteProductCloud(id);
   };
 
   const handleToggleProductActive = (id: string) => {
-    setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, active: x.active === false } : x)));
+    const target = products.find((x) => x.id === id);
+    if (!target) return;
+    const updated: CatalogProduct = { ...target, active: target.active === false };
+    setProducts((ps) => ps.map((x) => (x.id === id ? updated : x)));
+    if (cloudConnectedRef.current) void upsertProductCloud(updated);
+  };
+
+  const handleUpdatePrice = (id: string, price: number, wholesalePrice?: number) => {
+    const target = products.find((x) => x.id === id);
+    if (!target) return;
+    const updated: CatalogProduct = { ...target, price, wholesalePrice };
+    setProducts((ps) => ps.map((x) => (x.id === id ? updated : x)));
+    if (cloudConnectedRef.current) void upsertProductCloud(updated);
   };
 
   const handleAddCategory = (name: string) => {
-    setCategories((cs) => (cs.some((c) => c.toLowerCase() === name.toLowerCase()) ? cs : [...cs, name]));
+    if (categories.some((c) => c.toLowerCase() === name.toLowerCase())) return;
+    const next = [...categories, name];
+    setCategories(next);
+    if (cloudConnectedRef.current) void addCategoryCloud(name, next.length - 1);
   };
 
   const handleRemoveCategory = (name: string) => {
     setCategories((cs) => cs.filter((c) => c !== name));
+    if (cloudConnectedRef.current) void deleteCategoryCloud(name);
   };
 
-  const handleLoginSuccess = (remember: boolean) => {
-    try {
-      window.sessionStorage.setItem(AUTH_SESSION_KEY, "1");
-      if (remember) window.localStorage.setItem(AUTH_SESSION_KEY, "1");
-    } catch {
-      // ignore
+  const handleLoginSuccess = (remember: boolean, email?: string) => {
+    if (email) setAdminEmail(email);
+    if (!isSupabaseConfigured()) {
+      try {
+        window.sessionStorage.setItem(AUTH_SESSION_KEY, "1");
+        if (remember) window.localStorage.setItem(AUTH_SESSION_KEY, "1");
+      } catch {
+        // ignore
+      }
     }
     setAuthenticated(true);
   };
 
   const handleLogout = () => {
+    if (isSupabaseConfigured()) {
+      void signOutSupabaseAdmin();
+    }
     try {
       window.sessionStorage.removeItem(AUTH_SESSION_KEY);
       window.localStorage.removeItem(AUTH_SESSION_KEY);
     } catch {
       // ignore
     }
+    setAdminEmail(undefined);
     setAuthenticated(false);
   };
 
@@ -2796,13 +3106,42 @@ export default function CorbelDashboard({
             </div>
 
             <div className="flex items-center gap-2 justify-self-end">
+              {isSupabaseConfigured() && (
+                <button
+                  type="button"
+                  onClick={() => void loadFromCloud(true)}
+                  title={
+                    cloudStatus === "connected"
+                      ? "Conectado a Supabase en vivo — clic para sincronizar"
+                      : "Falta ejecutar supabase/schema.sql en Supabase"
+                  }
+                  className={`cb-btn cb-btn-sm ${
+                    cloudStatus === "schema-missing"
+                      ? "!bg-[var(--cb-warn-soft)] !text-[var(--cb-warn)]"
+                      : ""
+                  }`}
+                >
+                  {cloudSyncing ? (
+                    <RefreshCw size={13} className="animate-spin" />
+                  ) : (
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        cloudStatus === "connected" ? "bg-[var(--cb-up)]" : "bg-[var(--cb-warn)]"
+                      }`}
+                    />
+                  )}
+                  <span className="max-md:hidden">
+                    {cloudStatus === "connected" ? "Supabase" : "Falta SQL"}
+                  </span>
+                </button>
+              )}
               <a href="/" className="cb-btn cb-btn-sm no-underline">
                 <ExternalLink size={14} />
                 <span className="max-sm:hidden">Ver tienda</span>
               </a>
               <span
                 className="grid h-10 w-10 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]"
-                title={sender.ownerName}
+                title={adminEmail ? `${sender.ownerName} (${adminEmail})` : sender.ownerName}
               >
                 <Avatar initials={initialsOf(sender.ownerName)} hue={24} size={34} />
               </span>
@@ -2822,6 +3161,28 @@ export default function CorbelDashboard({
                 <span className="font-medium max-sm:hidden">abiertos</span>
               </div>
             </div>
+
+            {cloudStatus === "schema-missing" && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[var(--cb-warn-soft)] px-4 py-3.5 text-[var(--cb-warn)] ring-1 ring-current/20">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <Database size={18} className="mt-0.5 flex-none" />
+                  <div className="min-w-0 text-[13px] leading-snug">
+                    <b className="block font-bold">Solo falta 1 paso en Supabase: crear las tablas</b>
+                    <span className="opacity-90">
+                      Abre <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11.5px]">supabase/schema.sql</code>, copia todo el código, pégalo en <b>Supabase → SQL Editor → Run</b> y luego pulsa reintentar.
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadFromCloud(true)}
+                  disabled={cloudSyncing}
+                  className="cb-btn cb-btn-sm cb-btn-ink"
+                >
+                  <RefreshCw size={13} className={cloudSyncing ? "animate-spin" : ""} /> Reintentar conexión
+                </button>
+              </div>
+            )}
 
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={view} exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}>
@@ -2892,18 +3253,22 @@ export default function CorbelDashboard({
                 {view === "settings" && (
                   <SettingsView
                     sender={sender}
-                    onSaveSender={setSender}
+                    onSaveSender={handleSaveSender}
                     adminAuth={adminAuth}
                     onSaveAuth={setAdminAuth}
                     products={products}
-                    onUpdatePrice={(id, price, wp) =>
-                      setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, price, wholesalePrice: wp } : x)))
-                    }
+                    onUpdatePrice={handleUpdatePrice}
                     theme={theme}
                     palette={palette}
                     onTheme={setThemeTo}
-                    onPalette={setPalette}
+                    onPalette={handlePaletteChange}
                     onResetDemo={handleResetDemo}
+                    cloudStatus={cloudStatus}
+                    adminEmail={adminEmail}
+                    ordersCount={orders.length}
+                    cloudSyncing={cloudSyncing}
+                    onSyncCloud={() => void loadFromCloud(true)}
+                    onSeedDemoOrdersCloud={() => void handleSeedDemoOrdersCloud()}
                     toast={toast}
                   />
                 )}

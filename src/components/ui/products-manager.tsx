@@ -28,7 +28,7 @@ import {
   type PricingMode,
   type ProductVariant,
 } from "@/lib/pixel-cnc-data";
-import { compressImageFile } from "@/lib/store-sync";
+import { uploadProductImageSmart } from "@/lib/supabase-api";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -488,8 +488,8 @@ function ProductEditorSheet({
     if (!file || !draft) return;
     setUploading(true);
     try {
-      const dataUrl = await compressImageFile(file, 820, 0.78);
-      setDraft({ ...draft, [field]: dataUrl });
+      const url = await uploadProductImageSmart(file);
+      setDraft({ ...draft, [field]: url });
     } catch {
       setErr("No se pudo procesar la imagen. Intenta con otra foto JPG o PNG.");
     } finally {
@@ -501,10 +501,10 @@ function ProductEditorSheet({
     if (!file || !draft) return;
     setUploading(true);
     try {
-      const dataUrl = await compressImageFile(file, 820, 0.78);
+      const url = await uploadProductImageSmart(file);
       setDraft({
         ...draft,
-        variants: (draft.variants || []).map((v) => (v.id === variantId ? { ...v, image: dataUrl } : v)),
+        variants: (draft.variants || []).map((v) => (v.id === variantId ? { ...v, image: url } : v)),
       });
     } catch {
       setErr("No se pudo procesar la foto del tamaño.");

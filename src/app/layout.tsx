@@ -9,9 +9,9 @@ const urbanist = Urbanist({
 });
 
 export const metadata: Metadata = {
-  title: "PIXEL CNC — Panel de Administración y Pedidos",
+  title: "PIXEL CNC — Catálogo de Corte y Grabado Láser",
   description:
-    "Gestión de órdenes, pedidos, análisis de producción, clientes y etiquetas de envío para el taller PIXEL CNC.",
+    "Rosas en madera, llaveros grabados, letreros, letras en cartulina y detalles personalizados en corte láser. Pedidos al detal y por mayor con envío a toda Colombia.",
 };
 
 export default function RootLayout({

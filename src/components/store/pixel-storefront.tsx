@@ -29,6 +29,7 @@ import {
   type SenderConfig,
 } from "@/lib/pixel-cnc-data";
 import { STORE_EVENT, STORE_KEY, loadPixelStore } from "@/lib/store-sync";
+import { fetchPublicStorefrontFromCloud } from "@/lib/supabase-api";
 import { OrderItemCard } from "@/components/ui/item-card";
 import { ProductCard } from "@/components/ui/product-card-1";
 import ProductList, { type ProductItem } from "@/components/ui/shadcn-studio-product-list-01";
@@ -65,23 +66,33 @@ export function PixelStorefront() {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const promosRef = useRef<HTMLElement>(null);
 
-  /* Live sync with Admin Panel changes */
+  /* Live sync with Supabase cloud + local fallback */
   useEffect(() => {
-    const hydrate = () => {
+    const hydrateLocal = () => {
       const s = loadPixelStore();
       setProducts(s.products);
       setCategories(s.categories);
       setSender(s.sender);
     };
-    hydrate();
+    hydrateLocal();
+
+    let active = true;
+    fetchPublicStorefrontFromCloud().then((cloud) => {
+      if (!active || !cloud) return;
+      setProducts(cloud.products);
+      setCategories(cloud.categories);
+      setSender(cloud.sender);
+    });
+
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORE_KEY) hydrate();
+      if (e.key === STORE_KEY) hydrateLocal();
     };
     window.addEventListener("storage", onStorage);
-    window.addEventListener(STORE_EVENT, hydrate);
+    window.addEventListener(STORE_EVENT, hydrateLocal);
     return () => {
+      active = false;
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener(STORE_EVENT, hydrate);
+      window.removeEventListener(STORE_EVENT, hydrateLocal);
     };
   }, []);
 

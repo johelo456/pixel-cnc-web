@@ -12,11 +12,17 @@ Aplicación web móvil-first construida con **Next.js 15 (App Router)**, **React
 - **Carrito y confirmación sin pasarela de pago obligatoria:** botón animado con camioneta de entrega **[depot-order-button.tsx](file:///e:/Josue/proyecto%20sp32/src/components/ui/depot-order-button.tsx)** (personalizado con marca `PIXEL`), registro instantáneo del pedido en el panel admin y comprobante con botón de 1 toque para WhatsApp.
 
 ## 2. Panel Administrativo (`/admin`) — Estilo Corbel
-- **Acceso protegido con Login** (`usuario: josue` / `clave: pixel2026`, editable en *Ajustes → Seguridad de acceso*).
+- **Acceso protegido con Supabase Authentication** (correo y contraseña reales; los datos de clientes y pedidos están protegidos con **Row Level Security** y nunca son accesibles al público).
 - **Resumen:** métricas reales de pedidos en COP, ritmo del taller, facturación mensual, mapa de horarios de entrada de pedidos, participación por categoría y exportación CSV.
-- **Pedidos:** gestión de estados (`Pendiente → En corte → Listo → Enviado → Entregado`), pedidos manuales de taller/WhatsApp y **generador de etiquetas de envío (`10×15 cm` / A6)** listas para imprimir o guardar PDF.
-- **Productos y Categorías:** CRUD completo con carga y compresión automática de fotos desde celular/PC, creación de categorías, modo de precio/cotización (`Precio fijo`, `Detal + Mayorista`, `Por cotización`) y selector de **formato y ubicación en la tienda** (*Cuadrícula Temu*, *Promoción Naranja* o *Ficha Estrella*).
-- **Clientes y Ajustes:** directorio de datos de envío, remitente para etiquetas, temas claro/oscuro, 4 paletas de color y cambio de credenciales.
+- **Pedidos:** gestión de estados (`Pendiente → En corte → Listo → Enviado → Entregado`), confirmación de pagos, eliminación con confirmación, pedidos manuales con autocompletado de clientes, alertas en tiempo real (**Supabase Realtime**) y **generador de etiquetas de envío (`10×15 cm` / A6)**.
+- **Productos y Categorías:** CRUD completo con subida de fotos optimizadas a **Supabase Storage**, múltiples tamaños/variantes con foto propia, creación de categorías, modo de precio/cotización (`Precio fijo`, `Detal + Mayorista`, `Por cotización`) y selector de **formato y ubicación en la tienda**.
+- **Clientes y Ajustes:** directorio privado de clientes, remitente para etiquetas, temas claro/oscuro, 4 paletas de color y cambio de contraseña de administrador.
+
+## 3. Configuración de Supabase y Despliegue (Netlify)
+
+1. Crea un archivo `.env.local` copiando `.env.example` con tu `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+2. Ejecuta el contenido de `supabase/schema.sql` una sola vez en **Supabase → SQL Editor → Run**.
+3. Para desplegar gratis sin Vercel, conecta el repositorio en **Netlify**, añade las mismas dos variables de entorno y despliega.
 
 ## Ejecutar en local
 
