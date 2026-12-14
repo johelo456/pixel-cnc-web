@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
+import { PixelStorefront } from "@/components/store/pixel-storefront";
 
 export default function HomePage() {
-  // Por ahora dirige directo al Panel Admin; aquí irá la tienda/catálogo público con los siguientes recursos
-  redirect("/admin");
+  return <PixelStorefront />;
 }

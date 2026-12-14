@@ -1,0 +1,1084 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Camera,
+  Check,
+  Eye,
+  EyeOff,
+  Flame,
+  LayoutGrid,
+  Pencil,
+  Plus,
+  Ruler,
+  Search,
+  Sparkles,
+  Star,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  cop,
+  minRetailPrice,
+  minWholesaleInfo,
+  type CatalogProduct,
+  type DisplayStyle,
+  type PricingMode,
+  type ProductVariant,
+} from "@/lib/pixel-cnc-data";
+import { compressImageFile } from "@/lib/store-sync";
+
+const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
+
+const DISPLAY_STYLE_META: Record<
+  DisplayStyle,
+  { label: string; short: string; desc: string; icon: typeof Flame }
+> = {
+  grid: {
+    label: "Cuadrícula Temu",
+    short: "Cuadrícula",
+    desc: "Tarjeta compacta 2 columnas en el feed infinito (estilo Temu).",
+    icon: LayoutGrid,
+  },
+  promo: {
+    label: "Promoción Naranja",
+    short: "Promo destacada",
+    desc: "Tarjeta naranja interactiva (item-card) en el carrusel superior de promos.",
+    icon: Flame,
+  },
+  featured: {
+    label: "Ficha Estrella",
+    short: "Destacado",
+    desc: "Tarjeta horizontal detallada (product-card-1) con lista de especificaciones.",
+    icon: Star,
+  },
+};
+
+const PRICING_MODE_META: Record<PricingMode, { label: string; desc: string }> = {
+  fixed: {
+    label: "Precio fijo",
+    desc: "Un solo precio unitario en COP.",
+  },
+  wholesale: {
+    label: "Detal + Mayorista",
+    desc: "Baja automáticamente a partir de X unidades.",
+  },
+  quote: {
+    label: "Por cotización",
+    desc: "Precio base referencial + nota de cómo se cotiza.",
+  },
+};
+
+interface ProductsManagerProps {
+  products: CatalogProduct[];
+  categories: string[];
+  onSaveProduct: (product: CatalogProduct) => void;
+  onDeleteProduct: (id: string) => void;
+  onToggleActive: (id: string) => void;
+  onAddCategory: (name: string) => void;
+  onRemoveCategory: (name: string) => void;
+  toast: (msg: string) => void;
+}
+
+function emptyProduct(defaultCat: string): CatalogProduct {
+  return {
+    id: `prod-${Date.now().toString(36)}`,
+    name: "",
+    category: defaultCat,
+    description: "",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
+    price: 10000,
+    wholesalePrice: 7500,
+    minWholesale: 6,
+    quoteNote: "",
+    customQuote: false,
+    image: "/images/productos/rosa_mama/01_tamanos.jpg",
+    realPhoto: "",
+    dimensions: "",
+    material: "MDF 3 mm corte láser",
+    leadTime: "Listo en 24–48h",
+    badge: "Nuevo",
+    specifications: ["Corte láser de alta precisión", "Personalizable a gusto del cliente"],
+    allowCustomText: true,
+    customTextLabel: "Frase o nombre personalizado",
+    customTextPlaceholder: "Ej: Nombre, fecha o dedicatoria...",
+    allowPhotoRef: false,
+    rating: 4.9,
+    soldCount: 15,
+    active: true,
+    hue: Math.floor(Math.random() * 340),
+  };
+}
+
+export function ProductsManager({
+  products,
+  categories,
+  onSaveProduct,
+  onDeleteProduct,
+  onToggleActive,
+  onAddCategory,
+  onRemoveCategory,
+  toast,
+}: ProductsManagerProps) {
+  const [catFilter, setCatFilter] = useState<string>("Todas");
+  const [styleFilter, setStyleFilter] = useState<"all" | DisplayStyle>("all");
+  const [q, setQ] = useState("");
+  const [newCatName, setNewCatName] = useState("");
+  const [showNewCat, setShowNewCat] = useState(false);
+  const [editing, setEditing] = useState<{ data: CatalogProduct; isNew: boolean } | null>(null);
+
+  const filtered = products.filter(
+    (p) =>
+      (catFilter === "Todas" || p.category === catFilter) &&
+      (styleFilter === "all" || p.displayStyle === styleFilter) &&
+      (!q.trim() || `${p.name} ${p.category} ${p.badge || ""}`.toLowerCase().includes(q.trim().toLowerCase())),
+  );
+
+  const promoCount = products.filter((p) => p.displayStyle === "promo" && p.active !== false).length;
+  const featuredCount = products.filter((p) => p.displayStyle === "featured" && p.active !== false).length;
+  const quoteCount = products.filter((p) => p.pricingMode === "quote").length;
+
+  const submitCategory = () => {
+    const clean = newCatName.trim();
+    if (!clean) return;
+    if (categories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      toast("Esa categoría ya existe");
+      return;
+    }
+    onAddCategory(clean);
+    setNewCatName("");
+    setShowNewCat(false);
+    toast(`Categoría "${clean}" añadida`);
+  };
+
+  return (
+    <div className="flex flex-col gap-4 pb-6">
+      {/* KPI summary strip */}
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="cb-tile cb-sky grid gap-1 rounded-[22px] px-5 py-4">
+          <p className="cb-muted text-xs font-semibold">Productos en catálogo</p>
+          <p className="text-[24px] font-bold leading-tight">{products.length}</p>
+          <p className="cb-faint text-xs">{products.filter((p) => p.active !== false).length} visibles en tienda</p>
+        </div>
+        <div className="cb-pane grid gap-1 rounded-[22px] px-5 py-4">
+          <p className="cb-muted text-xs font-semibold">Promos Naranja (Carrusel)</p>
+          <p className="text-[24px] font-bold leading-tight">{promoCount}</p>
+          <p className="cb-faint text-xs">Tarjeta promocional item-card</p>
+        </div>
+        <div className="cb-pane grid gap-1 rounded-[22px] px-5 py-4">
+          <p className="cb-muted text-xs font-semibold">Fichas Estrella</p>
+          <p className="text-[24px] font-bold leading-tight">{featuredCount}</p>
+          <p className="cb-faint text-xs">Detalle completo product-card-1</p>
+        </div>
+        <div className="cb-pane grid gap-1 rounded-[22px] px-5 py-4">
+          <p className="cb-muted text-xs font-semibold">Cotizables a medida</p>
+          <p className="text-[24px] font-bold leading-tight">{quoteCount}</p>
+          <p className="cb-faint text-xs">{categories.length} categorías activas</p>
+        </div>
+      </section>
+
+      {/* Categories manager bar */}
+      <section className="cb-pane grid gap-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Tag size={15} className="cb-muted" />
+            <h2 className="text-sm font-bold">Categorías de la tienda</h2>
+          </div>
+          {!showNewCat ? (
+            <button type="button" className="cb-btn cb-btn-sm" onClick={() => setShowNewCat(true)}>
+              <Plus size={14} /> Nueva categoría
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <input
+                className="cb-input h-8 w-44 rounded-full px-3 text-xs"
+                placeholder="Ej: Navidad, Acrílico..."
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && submitCategory()}
+                autoFocus
+              />
+              <button type="button" className="cb-btn cb-btn-ink cb-btn-sm" onClick={submitCategory}>
+                <Check size={13} /> Crear
+              </button>
+              <button
+                type="button"
+                className="cb-btn cb-btn-ghost cb-btn-sm px-2"
+                onClick={() => {
+                  setShowNewCat(false);
+                  setNewCatName("");
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setCatFilter("Todas")}
+            className={`h-8 rounded-full px-3.5 text-xs font-semibold transition-colors ${
+              catFilter === "Todas"
+                ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"
+            }`}
+          >
+            Todas ({products.length})
+          </button>
+          {categories.map((cat) => {
+            const count = products.filter((p) => p.category === cat).length;
+            const active = catFilter === cat;
+            return (
+              <div
+                key={cat}
+                className={`inline-flex h-8 items-center gap-1 rounded-full pl-3 pr-2 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                    : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"
+                }`}
+              >
+                <button type="button" onClick={() => setCatFilter(cat)} className="cursor-pointer">
+                  {cat} <span className="opacity-70">({count})</span>
+                </button>
+                {count === 0 && (
+                  <button
+                    type="button"
+                    aria-label={`Eliminar categoría ${cat}`}
+                    onClick={() => {
+                      onRemoveCategory(cat);
+                      if (catFilter === cat) setCatFilter("Todas");
+                      toast(`Categoría "${cat}" eliminada`);
+                    }}
+                    className="ml-0.5 grid h-4 w-4 place-items-center rounded-full hover:bg-black/15"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Toolbar: display style filter + search + Add Product CTA */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ["all", "Todos los formatos"],
+              ["promo", "Promos naranja"],
+              ["featured", "Fichas estrella"],
+              ["grid", "Cuadrícula Temu"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setStyleFilter(id)}
+              className={`h-8 rounded-full px-3 text-xs font-semibold transition-colors ${
+                styleFilter === id
+                  ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                  : "cb-muted bg-[var(--cb-glass-2)] shadow-[inset_0_0_0_1px_var(--cb-line)] hover:text-[var(--cb-text)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <label className="relative ml-auto min-w-0 flex-[1_1_200px] sm:max-w-[270px]">
+          <span className="sr-only">Buscar producto</span>
+          <Search size={15} className="cb-faint pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            className="cb-input rounded-full pl-9"
+            placeholder="Buscar producto o categoría..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </label>
+
+        <button
+          type="button"
+          className="cb-btn cb-btn-ink"
+          onClick={() => setEditing({ isNew: true, data: emptyProduct(categories[0] || "Rosas y Madres") })}
+        >
+          <Plus size={16} /> Añadir producto
+        </button>
+      </div>
+
+      {/* Products list grid */}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {filtered.map((p) => {
+          const styleInfo = DISPLAY_STYLE_META[p.displayStyle];
+          const StyleIcon = styleInfo.icon;
+          const hidden = p.active === false;
+          return (
+            <motion.article
+              key={p.id}
+              layout
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className={`cb-pane flex flex-col gap-3 p-3.5 transition-opacity ${hidden ? "opacity-55" : ""}`}
+            >
+              <div className="flex gap-3">
+                <div className="relative h-20 w-20 flex-none overflow-hidden rounded-2xl bg-[var(--cb-well)]">
+                  <img src={p.image} alt={p.name} className="h-full w-full object-cover" />
+                  {p.displayStyle === "promo" && (
+                    <span className="absolute bottom-1 left-1 rounded-md bg-[#F75A01] px-1.5 py-0.5 text-[9.5px] font-extrabold text-white shadow">
+                      PROMO
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="cb-well rounded-full px-2 py-0.5 text-[10.5px] font-semibold">
+                      {p.category}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                        p.displayStyle === "promo"
+                          ? "bg-[#F75A01]/15 text-[#c93e00]"
+                          : p.displayStyle === "featured"
+                            ? "bg-[var(--cb-primary-soft)] text-[var(--cb-primary-ink)]"
+                            : "cb-well cb-muted"
+                      }`}
+                    >
+                      <StyleIcon size={11} />
+                      {styleInfo.short}
+                    </span>
+                  </div>
+
+                  <h3 className="mt-1 line-clamp-2 text-[14px] font-bold leading-snug">{p.name}</h3>
+
+                  <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+                    {p.pricingMode === "quote" ? (
+                      <span className="font-bold text-[#c93e00]">Cotizable · desde {cop(minRetailPrice(p))}</span>
+                    ) : (
+                      <>
+                        <b className="text-[14px]">
+                          {p.variants && p.variants.length > 1 ? `Desde ${cop(minRetailPrice(p))}` : cop(minRetailPrice(p))}
+                        </b>
+                        {(() => {
+                          const w = minWholesaleInfo(p);
+                          return w ? (
+                            <span className="text-[11px] font-semibold text-[var(--cb-up)]">
+                              {w.min}+ desde {cop(w.price)}
+                            </span>
+                          ) : null;
+                        })()}
+                      </>
+                    )}
+                    {p.variants && p.variants.length > 0 && (
+                      <span className="cb-well inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold">
+                        <Ruler size={10} /> {p.variants.length} tamaños
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {p.pricingMode === "quote" && p.quoteNote && (
+                <p className="cb-well cb-muted line-clamp-2 rounded-xl px-2.5 py-1.5 text-[11.5px]">
+                  <b>Cotización:</b> {p.quoteNote}
+                </p>
+              )}
+
+              <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--cb-line)] pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleActive(p.id)}
+                  className="cb-muted inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold hover:bg-[var(--cb-well)] hover:text-[var(--cb-text)]"
+                >
+                  {hidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                  {hidden ? "Oculto" : "Visible"}
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-sm"
+                    onClick={() => setEditing({ isNew: false, data: p })}
+                  >
+                    <Pencil size={13} /> Editar
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Eliminar ${p.name}`}
+                    className="cb-btn cb-btn-ghost cb-btn-sm px-2 text-[var(--cb-down)]"
+                    onClick={() => {
+                      onDeleteProduct(p.id);
+                      toast(`Producto "${p.name}" eliminado`);
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            </motion.article>
+          );
+        })}
+      </div>
+
+      {!filtered.length && (
+        <div className="cb-pane cb-muted grid place-items-center gap-1.5 py-12 text-center">
+          <b className="text-[var(--cb-text)]">No hay productos en este filtro</b>
+          <span className="text-xs">Añade un nuevo producto o cambia la categoría seleccionada.</span>
+        </div>
+      )}
+
+      {/* Product Editor Sliding Drawer */}
+      <ProductEditorSheet
+        open={!!editing}
+        isNew={editing?.isNew ?? true}
+        initial={editing?.data ?? null}
+        categories={categories}
+        onClose={() => setEditing(null)}
+        onAddCategory={onAddCategory}
+        onSave={(prod) => {
+          onSaveProduct(prod);
+          setEditing(null);
+          toast(editing?.isNew ? `"${prod.name}" añadido a la tienda` : `"${prod.name}" actualizado`);
+        }}
+      />
+    </div>
+  );
+}
+
+/* ── Product Create / Edit Sliding Sheet ────────────────────────────────── */
+function ProductEditorSheet({
+  open,
+  isNew,
+  initial,
+  categories,
+  onClose,
+  onAddCategory,
+  onSave,
+}: {
+  open: boolean;
+  isNew: boolean;
+  initial: CatalogProduct | null;
+  categories: string[];
+  onClose: () => void;
+  onAddCategory: (name: string) => void;
+  onSave: (prod: CatalogProduct) => void;
+}) {
+  const [draft, setDraft] = useState<CatalogProduct | null>(initial);
+  const [specsText, setSpecsText] = useState("");
+  const [quickCat, setQuickCat] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [err, setErr] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const realFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (initial) {
+      setDraft(initial);
+      setSpecsText((initial.specifications || []).join("\n"));
+      setErr("");
+      setQuickCat("");
+    }
+  }, [initial]);
+
+  const handleUpload = async (file: File | undefined, field: "image" | "realPhoto") => {
+    if (!file || !draft) return;
+    setUploading(true);
+    try {
+      const dataUrl = await compressImageFile(file, 820, 0.78);
+      setDraft({ ...draft, [field]: dataUrl });
+    } catch {
+      setErr("No se pudo procesar la imagen. Intenta con otra foto JPG o PNG.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleUploadVariantPhoto = async (variantId: string, file: File | undefined) => {
+    if (!file || !draft) return;
+    setUploading(true);
+    try {
+      const dataUrl = await compressImageFile(file, 820, 0.78);
+      setDraft({
+        ...draft,
+        variants: (draft.variants || []).map((v) => (v.id === variantId ? { ...v, image: dataUrl } : v)),
+      });
+    } catch {
+      setErr("No se pudo procesar la foto del tamaño.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const addVariant = () => {
+    if (!draft) return;
+    const list = draft.variants || [];
+    const next: ProductVariant = {
+      id: `var-${Date.now().toString(36)}-${list.length}`,
+      label: list.length === 0 ? "Grande (18 cm)" : list.length === 1 ? "Pequeña (10 cm)" : `Tamaño ${list.length + 1}`,
+      price: draft.price,
+      wholesalePrice: draft.pricingMode === "wholesale" ? draft.wholesalePrice : undefined,
+      minWholesale: draft.pricingMode === "wholesale" ? (draft.minWholesale ?? 6) : undefined,
+      image: draft.image,
+    };
+    setDraft({ ...draft, variants: [...list, next] });
+  };
+
+  const updateVariant = (id: string, patch: Partial<ProductVariant>) => {
+    if (!draft) return;
+    setDraft({
+      ...draft,
+      variants: (draft.variants || []).map((v) => (v.id === id ? { ...v, ...patch } : v)),
+    });
+  };
+
+  const removeVariant = (id: string) => {
+    if (!draft) return;
+    setDraft({
+      ...draft,
+      variants: (draft.variants || []).filter((v) => v.id !== id),
+    });
+  };
+
+  const handleSubmit = () => {
+    if (!draft) return;
+    if (!draft.name.trim()) {
+      setErr("Escribe el nombre del producto.");
+      return;
+    }
+    if (draft.price < 0) {
+      setErr("El precio debe ser válido.");
+      return;
+    }
+    const specs = specsText
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const cleanVariants = (draft.variants || []).filter((v) => v.label.trim());
+    const minVarPrice = cleanVariants.length ? Math.min(...cleanVariants.map((v) => v.price)) : draft.price;
+
+    onSave({
+      ...draft,
+      name: draft.name.trim(),
+      price: minVarPrice,
+      variants: cleanVariants.length ? cleanVariants : undefined,
+      description: draft.description.trim() || "Corte y grabado láser profesional PIXEL CNC.",
+      customQuote: draft.pricingMode === "quote",
+      specifications: specs.length ? specs : ["Corte láser de precisión", "Personalizable"],
+    });
+  };
+
+  return (
+    <AnimatePresence>
+      {open && draft && (
+        <div className="fixed inset-0 z-[80]">
+          <motion.div
+            className="absolute inset-0 bg-[rgba(14,24,32,.36)] backdrop-blur-[6px] [.cb[data-theme=dark]_&]:bg-black/60"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+          />
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isNew ? "Nuevo producto" : "Editar producto"}
+            className="cb-float absolute bottom-3 right-3 top-3 flex w-[min(580px,calc(100vw-24px))] flex-col overflow-hidden rounded-[28px] max-sm:inset-0 max-sm:w-full max-sm:rounded-none"
+            initial={{ x: "105%" }}
+            animate={{ x: 0 }}
+            exit={{ x: "105%" }}
+            transition={{ duration: 0.45, ease: EXPO }}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--cb-line)] px-5 py-4">
+              <div>
+                <h2 className="text-[19px] font-bold tracking-[-0.02em]">
+                  {isNew ? "Añadir nuevo producto" : "Editar producto"}
+                </h2>
+                <p className="cb-faint text-xs">Los cambios aparecen al instante en la tienda del cliente.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar"
+                className="cb-muted grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)]"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="cb-scroll grid flex-1 content-start gap-5 overflow-y-auto p-5">
+              {/* 1. Foto del producto */}
+              <section className="grid gap-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">1. Fotos del producto</h3>
+                <div className="flex flex-wrap items-center gap-3.5">
+                  <div className="relative h-24 w-24 flex-none overflow-hidden rounded-2xl bg-[var(--cb-well)] ring-1 ring-[var(--cb-line-2)]">
+                    <img src={draft.image} alt="Vista previa" className="h-full w-full object-cover" />
+                  </div>
+                  <div className="grid flex-1 gap-2 min-w-[200px]">
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleUpload(e.target.files?.[0], "image")}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="cb-btn cb-btn-sm"
+                        onClick={() => fileRef.current?.click()}
+                        disabled={uploading}
+                      >
+                        <Camera size={14} /> {uploading ? "Subiendo..." : "Subir foto principal"}
+                      </button>
+                      <input
+                        ref={realFileRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleUpload(e.target.files?.[0], "realPhoto")}
+                      />
+                      <button
+                        type="button"
+                        className="cb-btn cb-btn-ghost cb-btn-sm"
+                        onClick={() => realFileRef.current?.click()}
+                      >
+                        <Sparkles size={13} /> {draft.realPhoto ? "Cambiar foto real" : "+ Foto real sin editar"}
+                      </button>
+                    </div>
+                    <input
+                      className="cb-input h-9 text-xs"
+                      placeholder="O pega la ruta/URL de imagen (/images/productos/...)"
+                      value={draft.image}
+                      onChange={(e) => setDraft({ ...draft, image: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* 2. Información y Categoría */}
+              <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">2. Datos básicos y categoría</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1 sm:col-span-2">
+                    <span className="cb-muted text-xs font-semibold">Nombre del producto *</span>
+                    <input
+                      className="cb-input"
+                      placeholder="Ej: Rosa en Madera Grande (18 cm)"
+                      value={draft.name}
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Categoría</span>
+                    <select
+                      className="cb-input"
+                      value={draft.category}
+                      onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                    >
+                      {categories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">¿Crear categoría nueva?</span>
+                    <div className="flex gap-1.5">
+                      <input
+                        className="cb-input h-10 text-xs"
+                        placeholder="Ej: Trofeos"
+                        value={quickCat}
+                        onChange={(e) => setQuickCat(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="cb-btn px-3"
+                        onClick={() => {
+                          const c = quickCat.trim();
+                          if (!c) return;
+                          onAddCategory(c);
+                          setDraft({ ...draft, category: c });
+                          setQuickCat("");
+                        }}
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="grid gap-1 sm:col-span-2">
+                    <span className="cb-muted text-xs font-semibold">Descripción corta</span>
+                    <textarea
+                      rows={2}
+                      className="cb-input h-auto py-2.5 text-[13px]"
+                      placeholder="Explica brevemente el material, acabado o uso ideal..."
+                      value={draft.description}
+                      onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Medidas / Tamaño</span>
+                    <input
+                      className="cb-input h-9 text-xs"
+                      placeholder="Ej: 18 cm / A medida"
+                      value={draft.dimensions || ""}
+                      onChange={(e) => setDraft({ ...draft, dimensions: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Etiqueta destacada</span>
+                    <input
+                      className="cb-input h-9 text-xs"
+                      placeholder="Ej: Más vendido, Promo 6+, Nuevo"
+                      value={draft.badge || ""}
+                      onChange={(e) => setDraft({ ...draft, badge: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              {/* 3. Cómo y dónde se muestra en la tienda (Selector de Tarjeta!) */}
+              <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-4">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">
+                    3. Diseño y ubicación en la tienda cliente
+                  </h3>
+                  <p className="cb-faint text-[11.5px]">
+                    Elige qué formato de tarjeta usar para destacar o promocionar este producto.
+                  </p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {(["grid", "promo", "featured"] as DisplayStyle[]).map((style) => {
+                    const meta = DISPLAY_STYLE_META[style];
+                    const Icon = meta.icon;
+                    const selected = draft.displayStyle === style;
+                    return (
+                      <button
+                        key={style}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, displayStyle: style })}
+                        className={`flex flex-col items-start gap-1.5 rounded-2xl p-3 text-left transition-all ${
+                          selected
+                            ? style === "promo"
+                              ? "bg-gradient-to-br from-[#ff6a14] to-[#d94600] text-white shadow-md"
+                              : "bg-[var(--cb-pill)] text-[var(--cb-on-pill)] shadow-sm"
+                            : "cb-well hover:bg-[var(--cb-glass-3)]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <Icon size={16} />
+                          {selected && <Check size={14} strokeWidth={2.8} />}
+                        </div>
+                        <b className="text-[13px] font-bold leading-tight">{meta.label}</b>
+                        <span className={`text-[11px] leading-snug ${selected ? "opacity-90" : "cb-faint"}`}>
+                          {meta.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 4. Precios y cómo se cotiza */}
+              <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">4. Precios y cotización (COP)</h3>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["fixed", "wholesale", "quote"] as PricingMode[]).map((mode) => {
+                    const active = draft.pricingMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, pricingMode: mode, customQuote: mode === "quote" })}
+                        className={`rounded-2xl p-2.5 text-left transition-all ${
+                          active
+                            ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                            : "cb-well hover:bg-[var(--cb-glass-3)]"
+                        }`}
+                      >
+                        <b className="block text-xs font-bold">{PRICING_MODE_META[mode].label}</b>
+                        <span className={`block mt-0.5 text-[10.5px] leading-tight ${active ? "opacity-80" : "cb-faint"}`}>
+                          {PRICING_MODE_META[mode].desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">
+                      {draft.pricingMode === "quote" ? "Precio base referencial (Desde COP)" : "Precio detal (COP) *"}
+                    </span>
+                    <input
+                      type="number"
+                      step={500}
+                      min={0}
+                      className="cb-input"
+                      value={draft.price}
+                      onChange={(e) => setDraft({ ...draft, price: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Precio tachado anterior (Opcional)</span>
+                    <input
+                      type="number"
+                      step={500}
+                      min={0}
+                      className="cb-input"
+                      placeholder="Ej: 12500 (para mostrar % oferta)"
+                      value={draft.originalPrice || ""}
+                      onChange={(e) =>
+                        setDraft({ ...draft, originalPrice: e.target.value ? Number(e.target.value) : undefined })
+                      }
+                    />
+                  </label>
+
+                  {draft.pricingMode === "wholesale" && (
+                    <>
+                      <label className="grid gap-1">
+                        <span className="cb-muted text-xs font-semibold">Precio mayorista (COP)</span>
+                        <input
+                          type="number"
+                          step={500}
+                          min={0}
+                          className="cb-input"
+                          value={draft.wholesalePrice ?? ""}
+                          onChange={(e) =>
+                            setDraft({ ...draft, wholesalePrice: Number(e.target.value) || 0 })
+                          }
+                        />
+                      </label>
+                      <label className="grid gap-1">
+                        <span className="cb-muted text-xs font-semibold">A partir de cuántas unidades</span>
+                        <input
+                          type="number"
+                          min={2}
+                          className="cb-input"
+                          value={draft.minWholesale ?? 6}
+                          onChange={(e) =>
+                            setDraft({ ...draft, minWholesale: Math.max(2, Number(e.target.value) || 6) })
+                          }
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {draft.pricingMode === "quote" && (
+                    <label className="grid gap-1 sm:col-span-2">
+                      <span className="cb-muted text-xs font-semibold">¿Cómo se cotiza este producto?</span>
+                      <textarea
+                        rows={2}
+                        className="cb-input h-auto py-2 text-xs"
+                        placeholder="Ej: Se cotiza según medidas en cm, cantidad de letras, material y colores..."
+                        value={draft.quoteNote || ""}
+                        onChange={(e) => setDraft({ ...draft, quoteNote: e.target.value })}
+                      />
+                    </label>
+                  )}
+                </div>
+              </section>
+
+              {/* 5. Tamaños / Variantes con foto propia (opcional) */}
+              <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">
+                      5. Tamaños o presentaciones (con foto propia)
+                    </h3>
+                    <p className="cb-faint text-[11.5px]">
+                      Úsalo si este producto viene en varios tamaños (ej. 10 cm y 18 cm) con precios o fotos distintas.
+                    </p>
+                  </div>
+                  <button type="button" className="cb-btn cb-btn-sm" onClick={addVariant}>
+                    <Plus size={14} /> Añadir tamaño
+                  </button>
+                </div>
+
+                {(draft.variants || []).length > 0 && (
+                  <div className="grid gap-2.5">
+                    {(draft.variants || []).map((v, idx) => (
+                      <div key={v.id} className="cb-well grid gap-2.5 rounded-2xl p-3">
+                        <div className="flex items-center gap-2.5">
+                          <label className="relative h-14 w-14 flex-none cursor-pointer overflow-hidden rounded-xl bg-black/5 ring-1 ring-[var(--cb-line-2)]">
+                            <img
+                              src={v.image || draft.image}
+                              alt={v.label}
+                              className="h-full w-full object-cover"
+                            />
+                            <span
+                              title="Cambiar foto de este tamaño"
+                              className="absolute inset-0 grid place-items-center bg-black/35 text-white opacity-0 transition hover:opacity-100"
+                            >
+                              <Camera size={14} />
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => handleUploadVariantPhoto(v.id, e.target.files?.[0])}
+                            />
+                          </label>
+
+                          <div className="min-w-0 flex-1 grid gap-1.5 sm:grid-cols-2">
+                            <input
+                              className="cb-input h-9 text-xs font-semibold"
+                              placeholder={`Nombre tamaño ${idx + 1} (Ej: Grande 18 cm)`}
+                              value={v.label}
+                              onChange={(e) => updateVariant(v.id, { label: e.target.value })}
+                            />
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                step={500}
+                                min={0}
+                                className="cb-input h-9 text-xs font-semibold"
+                                placeholder="Precio detal COP"
+                                value={v.price}
+                                onChange={(e) =>
+                                  updateVariant(v.id, { price: Math.max(0, Number(e.target.value) || 0) })
+                                }
+                              />
+                              <button
+                                type="button"
+                                aria-label="Eliminar tamaño"
+                                onClick={() => removeVariant(v.id)}
+                                className="cb-btn cb-btn-ghost cb-btn-sm px-2 text-[var(--cb-down)]"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          {draft.pricingMode === "wholesale" && (
+                            <>
+                              <label className="grid gap-0.5">
+                                <span className="cb-faint text-[10.5px] font-semibold">Mayorista (COP)</span>
+                                <input
+                                  type="number"
+                                  step={500}
+                                  min={0}
+                                  className="cb-input h-8 text-xs"
+                                  value={v.wholesalePrice ?? ""}
+                                  onChange={(e) =>
+                                    updateVariant(v.id, { wholesalePrice: Number(e.target.value) || 0 })
+                                  }
+                                />
+                              </label>
+                              <label className="grid gap-0.5">
+                                <span className="cb-faint text-[10.5px] font-semibold">Mín. mayorista</span>
+                                <input
+                                  type="number"
+                                  min={2}
+                                  className="cb-input h-8 text-xs"
+                                  value={v.minWholesale ?? 6}
+                                  onChange={(e) =>
+                                    updateVariant(v.id, { minWholesale: Math.max(2, Number(e.target.value) || 6) })
+                                  }
+                                />
+                              </label>
+                            </>
+                          )}
+                          <div className={`grid gap-0.5 ${draft.pricingMode === "wholesale" ? "" : "sm:col-span-3"}`}>
+                            <span className="cb-faint text-[10.5px] font-semibold">Foto de este tamaño</span>
+                            <label className="cb-btn cb-btn-sm h-8 w-full cursor-pointer text-[11px]">
+                              <Camera size={12} /> Subir foto tamaño
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => handleUploadVariantPhoto(v.id, e.target.files?.[0])}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* 6. Personalización y Especificaciones */}
+              <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">6. Personalización del cliente</h3>
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={!!draft.allowCustomText}
+                      onChange={(e) => setDraft({ ...draft, allowCustomText: e.target.checked })}
+                      className="h-4 w-4 accent-[var(--cb-primary)]"
+                    />
+                    Permitir frase / nombre grabado
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={!!draft.allowPhotoRef}
+                      onChange={(e) => setDraft({ ...draft, allowPhotoRef: e.target.checked })}
+                      className="h-4 w-4 accent-[var(--cb-primary)]"
+                    />
+                    Cliente puede enviar foto/logo
+                  </label>
+                </div>
+
+                {draft.allowCustomText && (
+                  <label className="grid gap-1">
+                    <span className="cb-muted text-xs font-semibold">Pregunta para el cliente</span>
+                    <input
+                      className="cb-input h-9 text-xs"
+                      placeholder="Ej: Escribe el nombre en el corazón"
+                      value={draft.customTextLabel || ""}
+                      onChange={(e) => setDraft({ ...draft, customTextLabel: e.target.value })}
+                    />
+                  </label>
+                )}
+
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">
+                    Especificaciones / puntos clave (1 por línea — visibles en Ficha Estrella y Detalle)
+                  </span>
+                  <textarea
+                    rows={3}
+                    className="cb-input h-auto py-2 text-xs"
+                    placeholder={"Corte láser en MDF 3 mm\nBase incluida\nEnvíos a todo Colombia"}
+                    value={specsText}
+                    onChange={(e) => setSpecsText(e.target.value)}
+                  />
+                </label>
+              </section>
+
+              {err && (
+                <p className="rounded-2xl bg-[var(--cb-down-soft)] px-3.5 py-2.5 text-xs font-semibold text-[var(--cb-down)]">
+                  {err}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--cb-line)] px-5 py-3.5">
+              <button type="button" className="cb-btn cb-btn-ghost" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="button" className="cb-btn cb-btn-ink" onClick={handleSubmit}>
+                <Check size={15} /> {isNew ? "Publicar en tienda" : "Guardar cambios"}
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}

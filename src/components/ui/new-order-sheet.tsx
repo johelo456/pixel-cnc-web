@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Check, Plus, Sparkles, Trash2, X } from "lucide-react";
 import {
   CARRIERS,
   PAYMENTS,
@@ -69,9 +69,14 @@ export function NewOrderSheet({
 
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [err, setErr] = useState("");
+  const wasOpenRef = useRef(false);
 
+  /* Initialize form ONLY when transitioning from closed -> open (never wipe while user edits!) */
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
+
     setErr("");
     if (prefillCustomer) {
       setCustomerId(prefillCustomer.id);
@@ -82,6 +87,9 @@ export function NewOrderSheet({
       setNeighborhood(prefillCustomer.neighborhood);
       setCity(prefillCustomer.city);
       setDepartment(prefillCustomer.department);
+      const isPickup = prefillCustomer.address.toLowerCase().includes("recoge en taller");
+      setDeliveryType(isPickup ? "taller" : "envio");
+      setShippingCost(isPickup ? 0 : 12000);
     } else {
       setCustomerId("new");
       setFullName("");
@@ -91,24 +99,25 @@ export function NewOrderSheet({
       setNeighborhood("");
       setCity("Bucaramanga");
       setDepartment("Santander");
+      setDeliveryType("envio");
+      setShippingCost(12000);
     }
-    setDeliveryType("envio");
     setCarrier(defaultCarrier);
-    setShippingCost(12000);
     setPaymentMethod("Nequi");
     setPaymentPaid(true);
     setFragile(true);
     setNotes("");
     const first = products[0];
+    const firstVar = first?.variants?.[0];
     setLines(
       first
         ? [
             {
-              productId: first.id,
-              customName: first.name,
+              productId: firstVar ? `${first.id}::${firstVar.id}` : first.id,
+              customName: firstVar ? `${first.name} — ${firstVar.label}` : first.name,
               category: first.category,
               qty: 1,
-              unitPrice: first.price,
+              unitPrice: unitPriceFor(first, 1, firstVar),
               customNote: "",
               hue: first.hue,
             },
@@ -119,6 +128,7 @@ export function NewOrderSheet({
 
   const pickExistingCustomer = (id: string) => {
     setCustomerId(id);
+    setErr("");
     const c = customers.find((x) => x.id === id);
     if (c) {
       setFullName(c.fullName);
@@ -128,13 +138,49 @@ export function NewOrderSheet({
       setNeighborhood(c.neighborhood);
       setCity(c.city);
       setDepartment(c.department);
+      const isPickup = c.address.toLowerCase().includes("recoge en taller");
+      setDeliveryType(isPickup ? "taller" : "envio");
+      setShippingCost(isPickup ? 0 : 12000);
     } else {
       setFullName("");
       setPhone("");
       setDocumentId("");
       setAddress("");
       setNeighborhood("");
+      setCity("Bucaramanga");
+      setDepartment("Santander");
     }
+  };
+
+  /* Smart match suggestion when creating a new customer whose name/phone already exists */
+  const matchedCustomer = useMemo(() => {
+    if (customerId !== "new") return null;
+    const digits = phone.replace(/\D/g, "");
+    const qName = fullName.trim().toLowerCase();
+    if (digits.length >= 7) {
+      const byPhone = customers.find((c) => c.phone.replace(/\D/g, "").includes(digits));
+      if (byPhone) return byPhone;
+    }
+    if (qName.length >= 4) {
+      return customers.find((c) => c.fullName.toLowerCase().includes(qName)) ?? null;
+    }
+    return null;
+  }, [customerId, phone, fullName, customers]);
+
+  const handleDeliveryChange = (next: DeliveryType) => {
+    setDeliveryType(next);
+    if (next === "taller") {
+      setShippingCost(0);
+    } else if (shippingCost === 0) {
+      setShippingCost(12000);
+    }
+  };
+
+  const resolvePickerKey = (key: string) => {
+    const [pId, vId] = key.split("::");
+    const p = products.find((x) => x.id === pId);
+    const v = vId ? p?.variants?.find((x) => x.id === vId) : undefined;
+    return { p, v };
   };
 
   const updateLine = (idx: number, patch: Partial<DraftLine>) => {
@@ -143,17 +189,17 @@ export function NewOrderSheet({
         if (i !== idx) return ln;
         const next = { ...ln, ...patch };
         if (patch.productId !== undefined && patch.productId !== "") {
-          const p = products.find((x) => x.id === patch.productId);
+          const { p, v } = resolvePickerKey(patch.productId);
           if (p) {
-            next.customName = p.name;
+            next.customName = v ? `${p.name} — ${v.label}` : p.name;
             next.category = p.category;
             next.hue = p.hue;
-            next.unitPrice = unitPriceFor(p, next.qty);
+            next.unitPrice = unitPriceFor(p, next.qty, v);
           }
         } else if (patch.qty !== undefined && next.productId) {
-          const p = products.find((x) => x.id === next.productId);
+          const { p, v } = resolvePickerKey(next.productId);
           if (p && !p.customQuote) {
-            next.unitPrice = unitPriceFor(p, next.qty);
+            next.unitPrice = unitPriceFor(p, next.qty, v);
           }
         }
         return next;
@@ -163,14 +209,15 @@ export function NewOrderSheet({
 
   const addLine = () => {
     const first = products[0];
+    const firstVar = first?.variants?.[0];
     setLines((prev) => [
       ...prev,
       {
-        productId: first?.id ?? "",
-        customName: first?.name ?? "Diseño personalizado CNC",
+        productId: first ? (firstVar ? `${first.id}::${firstVar.id}` : first.id) : "",
+        customName: first ? (firstVar ? `${first.name} — ${firstVar.label}` : first.name) : "Diseño personalizado CNC",
         category: first?.category ?? "Letreros",
         qty: 1,
-        unitPrice: first?.price ?? 15000,
+        unitPrice: first ? unitPriceFor(first, 1, firstVar) : 15000,
         customNote: "",
         hue: first?.hue ?? 200,
       },
@@ -217,7 +264,7 @@ export function NewOrderSheet({
       : undefined;
 
     const orderLines: OrderLine[] = lines.map((l) => ({
-      productId: l.productId || undefined,
+      productId: l.productId ? l.productId.split("::")[0] : undefined,
       name: l.customName.trim(),
       category: l.category,
       qty: l.qty,
@@ -315,6 +362,27 @@ export function NewOrderSheet({
                   </select>
                 </label>
 
+                {customerId !== "new" && (
+                  <p className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--cb-up-soft)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--cb-up)]">
+                    <Check size={13} strokeWidth={2.6} /> Datos autocompletados de {fullName}. Puedes editarlos si cambiaron.
+                  </p>
+                )}
+
+                {matchedCustomer && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--cb-primary-soft)] px-3 py-2 text-xs text-[var(--cb-primary-ink)]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <Sparkles size={13} /> Cliente guardado: <b>{matchedCustomer.fullName}</b> ({matchedCustomer.city})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => pickExistingCustomer(matchedCustomer.id)}
+                      className="rounded-full bg-[var(--cb-pill)] px-2.5 py-1 text-[11px] font-bold text-[var(--cb-on-pill)]"
+                    >
+                      Autocompletar
+                    </button>
+                  </div>
+                )}
+
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   <label className="grid gap-1">
                     <span className="cb-muted text-xs font-semibold">Nombre completo / Empresa *</span>
@@ -330,9 +398,9 @@ export function NewOrderSheet({
                   </label>
                   <label className="grid gap-1">
                     <span className="cb-muted text-xs font-semibold">Entrega</span>
-                    <select className="cb-input" value={deliveryType} onChange={(e) => setDeliveryType(e.target.value as DeliveryType)}>
+                    <select className="cb-input" value={deliveryType} onChange={(e) => handleDeliveryChange(e.target.value as DeliveryType)}>
                       <option value="envio">Envío / Domicilio (genera etiqueta)</option>
-                      <option value="taller">Recoge en taller</option>
+                      <option value="taller">Recoge en taller (sin costo envío)</option>
                     </select>
                   </label>
                 </div>
@@ -393,11 +461,21 @@ export function NewOrderSheet({
                           value={ln.productId}
                           onChange={(e) => updateLine(idx, { productId: e.target.value })}
                         >
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({cop(p.price)}{p.wholesalePrice ? ` · ${p.minWholesale}+: ${cop(p.wholesalePrice)}` : ""})
-                            </option>
-                          ))}
+                          {products.flatMap((p) =>
+                            p.variants && p.variants.length > 0
+                              ? p.variants.map((v) => (
+                                  <option key={`${p.id}::${v.id}`} value={`${p.id}::${v.id}`}>
+                                    {p.name} — {v.label} ({cop(v.price)}
+                                    {v.wholesalePrice ? ` · ${v.minWholesale}+: ${cop(v.wholesalePrice)}` : ""})
+                                  </option>
+                                ))
+                              : [
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} ({cop(p.price)}
+                                    {p.wholesalePrice ? ` · ${p.minWholesale}+: ${cop(p.wholesalePrice)}` : ""})
+                                  </option>,
+                                ],
+                          )}
                           <option value="">Otro / Trabajo especial a medida...</option>
                         </select>
                         {lines.length > 1 && (

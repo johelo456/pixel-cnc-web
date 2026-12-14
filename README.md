@@ -1,42 +1,29 @@
-# PIXEL CNC — Web App & Panel Administrativo
+# PIXEL CNC — Tienda Catálogo tipo Temu & Panel Administrativo
 
-Aplicación web profesional construida con **Next.js (App Router)**, **TypeScript**, **Tailwind CSS v4** y estructura **shadcn (`/src/components/ui`)** para el taller de corte y grabado láser **PIXEL CNC** (Colombia · precios en COP).
+Aplicación web móvil-first construida con **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4** y **shadcn (`/src/components/ui`)** para el taller de corte y grabado láser **PIXEL CNC** (Colombia · precios en COP).
 
-## Qué incluye actualmente
+## 1. Tienda Pública para Clientes (`/`) — Estilo Temu (0 fricción, móvil-first)
+- **Cabecera fija con búsqueda instantánea** y barra horizontal deslizable de categorías conectada en vivo al panel admin.
+- **3 formatos de tarjeta configurables desde el Admin** (todos en `src/components/ui/`):
+  - **Carrusel Promociones Naranja (`item-card.tsx`):** tarjetas promocionales interactivas con selector `+ / -` directo al pedido.
+  - **Productos Estrella (`product-card-1.tsx`):** fichas horizontales detalladas con lista de especificaciones, sello de taller y oferta/cotización.
+  - **Cuadrícula infinita tipo Temu (`shadcn-studio-product-list-01.tsx`):** 2 columnas en celular (`3–4` en escritorio) con carga progresiva al scrollear, favoritos, badge de *Foto real*, precios mayoristas y botón rápido de carrito.
+- **Ficha de producto optimizada para celular:** alternador **Foto presentación / Foto real sin editar**, calculadora automática de precio mayorista (`6+` / `12+`), explicación de cómo se cotizan productos a medida y **vista previa en vivo de grabado láser en madera**.
+- **Carrito y confirmación sin pasarela de pago obligatoria:** botón animado con camioneta de entrega **[depot-order-button.tsx](file:///e:/Josue/proyecto%20sp32/src/components/ui/depot-order-button.tsx)** (personalizado con marca `PIXEL`), registro instantáneo del pedido en el panel admin y comprobante con botón de 1 toque para WhatsApp.
 
-- **Panel de Administración (`/admin`)** basado en el diseño *Corbel* (modo claro/oscuro con transición suave + 4 paletas: `Mono`, `Pastel`, `Ocean`, `Sage`), enfocado 100% en la operación real del taller:
-  - **Resumen (Análisis de pedidos):** pedidos activos, total facturado, piezas producidas, ticket promedio, ritmo del taller, facturación mensual en COP, mapa de horarios de entrada de pedidos, desglose por categoría y exportación a CSV.
-  - **Pedidos y envíos:** cola filtrable por estado (`Pendiente → En corte → Listo → Enviado → Entregado`) y origen (`Catálogo web` vs `Manual / Taller`), ficha lateral de pedido con especificaciones de grabado/personalización y botón directo para imprimir etiqueta.
-  - **Creación manual de pedidos:** formulario deslizante para registrar pedidos desde taller o WhatsApp, reutilizar o crear clientes, elegir productos del catálogo (con cálculo automático de tarifa mayorista `6+`) o agregar trabajos a medida.
-  - **Generador de etiquetas de envío (`10×15 cm` / A6):** vista previa editable en vivo (transportadora, guía, bultos, sello *Frágil*, nota de entrega), botón para copiar resumen y modo impresión limpia (`@media print`) listo para impresora térmica o PDF.
-  - **Directorio de clientes:** gestión de datos de envío (cédula/NIT, teléfono, dirección, barrio, ciudad, departamento, tipo de cliente) e historial de órdenes.
-  - **Ajustes:** configuración del remitente para etiquetas, tema/paleta y lista de precios base editable (persistencia local en `localStorage` lista para conectarse a base de datos).
-- **Activos reales del taller en `/public/images`:** logotipo vectorizado (`logo_pixel_cnc.svg`) y fotografías reales de catálogo (Rosas Día de las Madres, Letras en cartulina, Letreros y Llaveros).
+## 2. Panel Administrativo (`/admin`) — Estilo Corbel
+- **Acceso protegido con Login** (`usuario: josue` / `clave: pixel2026`, editable en *Ajustes → Seguridad de acceso*).
+- **Resumen:** métricas reales de pedidos en COP, ritmo del taller, facturación mensual, mapa de horarios de entrada de pedidos, participación por categoría y exportación CSV.
+- **Pedidos:** gestión de estados (`Pendiente → En corte → Listo → Enviado → Entregado`), pedidos manuales de taller/WhatsApp y **generador de etiquetas de envío (`10×15 cm` / A6)** listas para imprimir o guardar PDF.
+- **Productos y Categorías:** CRUD completo con carga y compresión automática de fotos desde celular/PC, creación de categorías, modo de precio/cotización (`Precio fijo`, `Detal + Mayorista`, `Por cotización`) y selector de **formato y ubicación en la tienda** (*Cuadrícula Temu*, *Promoción Naranja* o *Ficha Estrella*).
+- **Clientes y Ajustes:** directorio de datos de envío, remitente para etiquetas, temas claro/oscuro, 4 paletas de color y cambio de credenciales.
 
-## Estructura del proyecto
-
-```text
-src/
-├── app/
-│   ├── admin/page.tsx         # Panel administrativo PIXEL CNC
-│   ├── layout.tsx             # Tipografía Urbanist y metadatos
-│   ├── globals.css            # Tailwind v4 + estilos @media print para etiquetas
-│   └── page.tsx               # Redirección temporal a /admin (lista para tienda pública)
-├── components/
-│   └── ui/                    # Carpeta estándar shadcn para componentes reutilizables
-│       ├── corbel-sales-dashboard.tsx
-│       ├── new-order-sheet.tsx
-│       └── shipping-label-modal.tsx
-└── lib/
-    ├── pixel-cnc-data.ts      # Catálogo, clientes, órdenes y formateadores COP
-    └── utils.ts               # Helper cn() de shadcn
-```
-
-## Ejecutar localmente
+## Ejecutar en local
 
 ```bash
 npm install
 npm run dev
 ```
 
-Abre [http://localhost:3000/admin](http://localhost:3000/admin) en tu navegador.
+- Tienda clientes: [http://localhost:3000](http://localhost:3000)
+- Panel administrador: [http://localhost:3000/admin](http://localhost:3000/admin)

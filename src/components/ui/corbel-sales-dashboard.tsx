@@ -23,14 +23,18 @@ import {
   useTransform,
 } from "motion/react";
 import {
+  AlertTriangle,
   ArrowUp,
   Bell,
   Check,
   Clock,
   Download,
+  ExternalLink,
   Globe,
   Info,
+  KeyRound,
   LayoutGrid,
+  LogOut,
   MapPin,
   Moon,
   Package,
@@ -43,6 +47,8 @@ import {
   ShoppingCart,
   Store,
   Sun,
+  Tag,
+  Trash2,
   Truck,
   UserPlus,
   Users,
@@ -56,6 +62,8 @@ import {
   DAYPARTS,
   DAYPART_SHORT,
   DAYS,
+  DEFAULT_ADMIN_AUTH,
+  DEFAULT_CATEGORIES,
   DEFAULT_SENDER,
   FLOW,
   MONTHLY_BASE_K,
@@ -75,6 +83,7 @@ import {
   orderUnits,
   pct,
   relTime,
+  type AdminAuthConfig,
   type CatalogProduct,
   type CustomerProfile,
   type Order,
@@ -84,8 +93,18 @@ import {
   type Scope,
   type SenderConfig,
 } from "@/lib/pixel-cnc-data";
+import {
+  AUTH_SESSION_KEY,
+  STORE_EVENT,
+  STORE_KEY,
+  getDefaultStore,
+  loadPixelStore,
+  savePixelStore,
+} from "@/lib/store-sync";
 import { ShippingLabelModal } from "@/components/ui/shipping-label-modal";
 import { NewOrderSheet } from "@/components/ui/new-order-sheet";
+import { ProductsManager } from "@/components/ui/products-manager";
+import { AdminAuthGate } from "@/components/ui/admin-auth-gate";
 
 export type CorbelPalette = "mono" | "pastel" | "ocean" | "sage";
 export type CorbelTheme = "light" | "dark";
@@ -98,7 +117,6 @@ export interface CorbelDashboardProps {
   className?: string;
 }
 
-const STORAGE_KEY = "pixel_cnc_admin_v1";
 const YEAR = 2026;
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
@@ -112,11 +130,12 @@ const SCOPES: { id: Scope; label: string }[] = [
   { id: "manual", label: "Manual / Taller" },
 ];
 
-type View = "dashboard" | "orders" | "customers" | "settings";
+type View = "dashboard" | "orders" | "products" | "customers" | "settings";
 
 const NAV_PAGES: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Resumen", icon: LayoutGrid },
   { id: "orders", label: "Pedidos", icon: ShoppingCart },
+  { id: "products", label: "Productos", icon: Tag },
   { id: "customers", label: "Clientes", icon: Users },
   { id: "settings", label: "Ajustes", icon: Settings },
 ];
@@ -124,6 +143,7 @@ const NAV_PAGES: { id: View; label: string; icon: LucideIcon }[] = [
 const TITLES: Record<View, string> = {
   dashboard: "Análisis de pedidos",
   orders: "Órdenes y envíos",
+  products: "Catálogo y promociones",
   customers: "Directorio de clientes",
   settings: "Configuración del taller",
 };
@@ -245,6 +265,7 @@ const STYLE = `
 .cb-input{width:100%;height:40px;padding:0 14px;border:0;border-radius:14px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;transition:box-shadow .2s}
 .cb-input::placeholder{color:var(--cb-faint)}
 .cb-input:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--cb-text)}
+.cb select option{background:var(--cb-float);color:var(--cb-text)}
 .cb-av{display:inline-grid;place-items:center;flex:none;border-radius:50%;font-weight:700;letter-spacing:.02em;
   background:hsl(var(--h) calc(62% * var(--cb-sat)) 88%);color:hsl(var(--h) calc(45% * var(--cb-sat)) 24%)}
 .cb[data-theme="dark"] .cb-av{background:hsl(var(--h) calc(32% * var(--cb-sat)) 28%);color:hsl(var(--h) calc(80% * var(--cb-sat)) 88%)}
@@ -1110,14 +1131,18 @@ function OrderDemandHeatmap({ scope }: { scope: Scope }) {
 const GAP = 1.4;
 function CategoryDonut({ orders }: { orders: Order[] }) {
   const [focus, setFocus] = useState(-1);
-  const categories: ProductCategory[] = ["Rosas y Madres", "Llaveros", "Letreros", "Cartulina"];
-  const totals = categories.map((cat) => ({
-    label: cat,
-    value: orders.reduce(
-      (sum, o) => sum + o.lines.filter((l) => l.category === cat).reduce((s, l) => s + l.qty * l.unitPrice, 0),
-      0,
-    ),
-  }));
+  const catSet = new Set<string>(DEFAULT_CATEGORIES);
+  orders.forEach((o) => o.lines.forEach((l) => catSet.add(l.category)));
+  const totals = Array.from(catSet)
+    .map((cat) => ({
+      label: cat,
+      value: orders.reduce(
+        (sum, o) => sum + o.lines.filter((l) => l.category === cat).reduce((s, l) => s + l.qty * l.unitPrice, 0),
+        0,
+      ),
+    }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 5);
   const grandTotal = Math.max(1, totals.reduce((a, b) => a + b.value, 0));
   let acc = 0;
   const segs = totals.map((p) => {
@@ -1325,7 +1350,7 @@ function DashboardView({
               delta={0.094}
               subText="meta 200 pzas"
               more="Ver catálogo"
-              onMore={() => onGo("settings")}
+              onMore={() => onGo("products")}
             >
               <MiniRing share={totalUnits / 200} delay={0.35} />
             </KpiTile>
@@ -1407,11 +1432,13 @@ function OrdersView({
   orders,
   onOpen,
   onLabel,
+  onAskDelete,
   onNewOrder,
 }: {
   orders: Order[];
   onOpen: (id: string) => void;
   onLabel: (id: string) => void;
+  onAskDelete: (order: Order) => void;
   onNewOrder: () => void;
 }) {
   const [tab, setTab] = useState<OrderTab>("all");
@@ -1522,7 +1549,7 @@ function OrdersView({
                 <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 font-semibold max-md:hidden">Entrega</th>
                 <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 text-right font-semibold">Total</th>
                 <th className="whitespace-nowrap border-b border-[var(--cb-line)] px-3 py-2.5 font-semibold max-sm:hidden">Estado</th>
-                <th className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-2 pr-5 text-right font-semibold max-sm:pr-3">Etiqueta</th>
+                <th className="whitespace-nowrap border-b border-[var(--cb-line)] py-2.5 pl-2 pr-5 text-right font-semibold max-sm:pr-3">Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -1567,15 +1594,26 @@ function OrdersView({
                     <StatusDot s={o.status} />
                   </td>
                   <td className="whitespace-nowrap py-1.5 pl-2 pr-5 text-right max-sm:pr-3" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-sm"
-                      title="Generar etiqueta de envío"
-                      onClick={() => onLabel(o.id)}
-                    >
-                      <Printer size={14} />
-                      <span className="max-sm:hidden">Etiqueta</span>
-                    </button>
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        className="cb-btn cb-btn-sm"
+                        title="Generar etiqueta de envío"
+                        onClick={() => onLabel(o.id)}
+                      >
+                        <Printer size={14} />
+                        <span className="max-sm:hidden">Etiqueta</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-btn cb-btn-ghost cb-btn-sm px-2 text-[var(--cb-down)]"
+                        title={`Eliminar pedido ${o.id}`}
+                        aria-label={`Eliminar pedido ${o.id}`}
+                        onClick={() => onAskDelete(o)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1721,6 +1759,8 @@ const PALETTE_OPTS: { id: CorbelPalette; label: string; sw: string[] }[] = [
 function SettingsView({
   sender,
   onSaveSender,
+  adminAuth,
+  onSaveAuth,
   products,
   onUpdatePrice,
   theme,
@@ -1732,6 +1772,8 @@ function SettingsView({
 }: {
   sender: SenderConfig;
   onSaveSender: (s: SenderConfig) => void;
+  adminAuth: AdminAuthConfig;
+  onSaveAuth: (a: AdminAuthConfig) => void;
   products: CatalogProduct[];
   onUpdatePrice: (id: string, price: number, wholesalePrice?: number) => void;
   theme: CorbelTheme;
@@ -1742,8 +1784,11 @@ function SettingsView({
   toast: (t: string) => void;
 }) {
   const [draft, setDraft] = useState<SenderConfig>(sender);
+  const [authDraft, setAuthDraft] = useState<AdminAuthConfig>(adminAuth);
   useEffect(() => setDraft(sender), [sender]);
+  useEffect(() => setAuthDraft(adminAuth), [adminAuth]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(sender);
+  const authDirty = JSON.stringify(authDraft) !== JSON.stringify(adminAuth);
 
   return (
     <div className="grid gap-4 pb-6">
@@ -1869,6 +1914,57 @@ function SettingsView({
         </div>
       </section>
 
+      {/* Seguridad de acceso al Panel Admin */}
+      <section className="cb-pane grid gap-4 p-5">
+        <header className="flex items-center gap-2">
+          <KeyRound size={17} className="cb-muted" />
+          <div>
+            <h2 className="text-[17px] font-semibold">Seguridad de acceso (Login)</h2>
+            <p className="cb-faint text-[13px]">Usuario y contraseña requeridos para entrar al panel administrativo.</p>
+          </div>
+        </header>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Usuario administrador</span>
+            <input
+              className="cb-input"
+              value={authDraft.username}
+              onChange={(e) => setAuthDraft({ ...authDraft, username: e.target.value })}
+            />
+          </label>
+          <label className="grid gap-1">
+            <span className="cb-muted text-xs font-semibold">Contraseña</span>
+            <input
+              type="text"
+              className="cb-input"
+              value={authDraft.password}
+              onChange={(e) => setAuthDraft({ ...authDraft, password: e.target.value })}
+            />
+          </label>
+        </div>
+        {authDirty && (
+          <div className="flex justify-end gap-2">
+            <button type="button" className="cb-btn cb-btn-ghost" onClick={() => setAuthDraft(adminAuth)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="cb-btn cb-btn-ink"
+              onClick={() => {
+                if (!authDraft.username.trim() || !authDraft.password.trim()) {
+                  toast("Usuario y contraseña no pueden quedar vacíos");
+                  return;
+                }
+                onSaveAuth({ username: authDraft.username.trim(), password: authDraft.password.trim() });
+                toast("Credenciales de acceso actualizadas");
+              }}
+            >
+              Guardar acceso
+            </button>
+          </div>
+        )}
+      </section>
+
       {/* Precios base de productos (para pedidos manuales) */}
       <section className="cb-pane grid gap-3 p-5">
         <header className="flex flex-wrap items-center justify-between gap-2">
@@ -1974,12 +2070,16 @@ function OrderSheet({
   order,
   onClose,
   onAdvance,
+  onTogglePaid,
   onOpenLabel,
+  onAskDelete,
 }: {
   order: Order | null;
   onClose: () => void;
   onAdvance: (id: string) => void;
+  onTogglePaid: (id: string) => void;
   onOpenLabel: (id: string) => void;
+  onAskDelete: (order: Order) => void;
 }) {
   const reach = order ? FLOW.indexOf(order.status) : 0;
   const next = order ? FLOW[reach + 1] : undefined;
@@ -1992,6 +2092,13 @@ function OrderSheet({
       footer={
         order && (
           <>
+            <button
+              type="button"
+              className="cb-btn cb-btn-ghost mr-auto px-3 text-[var(--cb-down)] hover:bg-[var(--cb-down-soft)]"
+              onClick={() => onAskDelete(order)}
+            >
+              <Trash2 size={15} /> Eliminar
+            </button>
             <button type="button" className="cb-btn" onClick={() => onOpenLabel(order.id)}>
               <Printer size={15} /> Etiqueta de envío
             </button>
@@ -2101,8 +2208,25 @@ function OrderSheet({
             <div className="cb-well rounded-[14px] p-3.5 text-[12.5px]">
               <h3 className="cb-faint mb-1 text-[11px] font-semibold uppercase">Pago y despacho</h3>
               <p className="font-semibold">{order.paymentMethod}</p>
-              <p className="cb-muted">{order.paymentPaid ? "Pago confirmado" : "Pendiente / Contraentrega"}</p>
-              <p className="cb-muted mt-1">{order.shipping.carrier}</p>
+              <div className="mt-1 flex items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                    order.paymentPaid
+                      ? "bg-[var(--cb-up-soft)] text-[var(--cb-up)]"
+                      : "bg-[var(--cb-warn-soft)] text-[var(--cb-warn)]"
+                  }`}
+                >
+                  {order.paymentPaid ? "Pago confirmado" : "Pendiente / Contraentrega"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onTogglePaid(order.id)}
+                  className="text-[11px] font-bold underline decoration-[var(--cb-line-2)] underline-offset-2 hover:decoration-current"
+                >
+                  {order.paymentPaid ? "Marcar pendiente" : "Confirmar pago"}
+                </button>
+              </div>
+              <p className="cb-muted mt-1.5">{order.shipping.carrier}</p>
               {order.shipping.guideNumber && <p className="mt-0.5 font-mono text-[11.5px]">Guía: {order.shipping.guideNumber}</p>}
             </div>
           </section>
@@ -2279,12 +2403,16 @@ export default function CorbelDashboard({
   const [palette, setPalette] = useState<CorbelPalette>(paletteProp);
   const [view, setView] = useState<View>("dashboard");
   const [sender, setSender] = useState<SenderConfig>({ ...DEFAULT_SENDER, storeName: storeProp, ownerName: ownerProp });
+  const [adminAuth, setAdminAuth] = useState<AdminAuthConfig>(DEFAULT_ADMIN_AUTH);
   const [products, setProducts] = useState<CatalogProduct[]>(CATALOG_PRODUCTS);
+  const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [customers, setCustomers] = useState<CustomerProfile[]>(SEED_CUSTOMERS);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
+  const [authenticated, setAuthenticated] = useState(false);
 
   const [openOrderId, setOpenOrderId] = useState<string | null>(null);
   const [labelOrderId, setLabelOrderId] = useState<string | null>(null);
+  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [prefillCust, setPrefillCust] = useState<CustomerProfile | null>(null);
   const [editCust, setEditCust] = useState<{ data: CustomerProfile; isNew: boolean } | null>(null);
@@ -2292,33 +2420,61 @@ export default function CorbelDashboard({
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [hydrated, setHydrated] = useState(false);
 
-  /* Hydrate from localStorage so manual orders & edits persist */
+  /* Hydrate from shared store & check saved login session */
   useEffect(() => {
+    const saved = loadPixelStore();
+    setOrders(saved.orders);
+    setCustomers(saved.customers);
+    setSender(saved.sender);
+    setProducts(saved.products);
+    setCategories(saved.categories);
+    setAdminAuth(saved.adminAuth);
+    if (saved.theme) setTheme(saved.theme);
+    if (saved.palette) setPalette(saved.palette);
+
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (saved.orders) setOrders(saved.orders);
-        if (saved.customers) setCustomers(saved.customers);
-        if (saved.sender) setSender(saved.sender);
-        if (saved.products) setProducts(saved.products);
-        if (saved.theme) setTheme(saved.theme);
-        if (saved.palette) setPalette(saved.palette);
-      }
+      const ok =
+        window.sessionStorage.getItem(AUTH_SESSION_KEY) === "1" ||
+        window.localStorage.getItem(AUTH_SESSION_KEY) === "1";
+      setAuthenticated(ok);
     } catch {
-      // ignore invalid localStorage
+      // ignore storage errors
     }
     setHydrated(true);
   }, []);
 
+  /* Listen for live orders placed from the customer storefront (other tabs or storefront events ONLY — never self-echo!) */
+  useEffect(() => {
+    const syncFromStore = () => {
+      const latest = loadPixelStore();
+      setOrders(latest.orders);
+      setCustomers(latest.customers);
+      setProducts(latest.products);
+      setCategories(latest.categories);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORE_KEY) syncFromStore();
+    };
+    const onStoreEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ source?: string }>).detail;
+      if (detail?.source === "admin") return; // Ignore our own writes!
+      syncFromStore();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(STORE_EVENT, onStoreEvent);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(STORE_EVENT, onStoreEvent);
+    };
+  }, []);
+
   useEffect(() => {
     if (!hydrated) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ orders, customers, sender, products, theme, palette }));
-    } catch {
-      // ignore quota errors
-    }
-  }, [hydrated, orders, customers, sender, products, theme, palette]);
+    savePixelStore(
+      { orders, customers, products, categories, sender, adminAuth, theme, palette },
+      "admin",
+    );
+  }, [hydrated, orders, customers, products, categories, sender, adminAuth, theme, palette]);
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -2378,6 +2534,19 @@ export default function CorbelDashboard({
     setOrders((os) => os.map((o) => (o.id === orderId ? { ...o, shipping: { ...o.shipping, ...patch } } : o)));
   };
 
+  const toggleOrderPaid = (orderId: string) => {
+    setOrders((os) => os.map((o) => (o.id === orderId ? { ...o, paymentPaid: !o.paymentPaid } : o)));
+    toast(`Estado de pago actualizado para ${orderId}`);
+  };
+
+  const handleConfirmDeleteOrder = (order: Order) => {
+    setOrders((os) => os.filter((o) => o.id !== order.id));
+    if (openOrderId === order.id) setOpenOrderId(null);
+    if (labelOrderId === order.id) setLabelOrderId(null);
+    setConfirmDeleteOrder(null);
+    toast(`Orden ${order.id} eliminada`);
+  };
+
   const handleCreateOrder = (order: Order, newCustomer?: CustomerProfile) => {
     if (newCustomer) setCustomers((cs) => [newCustomer, ...cs]);
     setOrders((os) => [order, ...os]);
@@ -2395,12 +2564,58 @@ export default function CorbelDashboard({
   };
 
   const handleResetDemo = () => {
-    setOrders(SEED_ORDERS);
-    setCustomers(SEED_CUSTOMERS);
-    setProducts(CATALOG_PRODUCTS);
-    setSender(DEFAULT_SENDER);
-    window.localStorage.removeItem(STORAGE_KEY);
+    const def = getDefaultStore();
+    setOrders(def.orders);
+    setCustomers(def.customers);
+    setProducts(def.products);
+    setCategories(def.categories);
+    setSender(def.sender);
+    setAdminAuth(def.adminAuth);
+    savePixelStore(def);
     toast("Datos iniciales restablecidos");
+  };
+
+  const handleSaveProduct = (prod: CatalogProduct) => {
+    setProducts((ps) => {
+      const exists = ps.some((x) => x.id === prod.id);
+      return exists ? ps.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...ps];
+    });
+  };
+
+  const handleDeleteProduct = (id: string) => {
+    setProducts((ps) => ps.filter((x) => x.id !== id));
+  };
+
+  const handleToggleProductActive = (id: string) => {
+    setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, active: x.active === false } : x)));
+  };
+
+  const handleAddCategory = (name: string) => {
+    setCategories((cs) => (cs.some((c) => c.toLowerCase() === name.toLowerCase()) ? cs : [...cs, name]));
+  };
+
+  const handleRemoveCategory = (name: string) => {
+    setCategories((cs) => cs.filter((c) => c !== name));
+  };
+
+  const handleLoginSuccess = (remember: boolean) => {
+    try {
+      window.sessionStorage.setItem(AUTH_SESSION_KEY, "1");
+      if (remember) window.localStorage.setItem(AUTH_SESSION_KEY, "1");
+    } catch {
+      // ignore
+    }
+    setAuthenticated(true);
+  };
+
+  const handleLogout = () => {
+    try {
+      window.sessionStorage.removeItem(AUTH_SESSION_KEY);
+      window.localStorage.removeItem(AUTH_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    setAuthenticated(false);
   };
 
   const openOrdersCount = orders.filter(isOpenOrder).length;
@@ -2408,6 +2623,24 @@ export default function CorbelDashboard({
     const nums = orders.map((o) => Number(o.id.replace(/\D/g, "")) || 1048);
     return Math.max(1048, ...nums) + 1;
   }, [orders]);
+
+  if (!hydrated) {
+    return (
+      <div className="grid min-h-[100dvh] place-items-center bg-[#efefed] text-sm font-semibold text-[#555]">
+        Cargando panel PIXEL CNC...
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <AdminAuthGate
+        credentials={adminAuth}
+        storeName={sender.storeName}
+        onSuccess={handleLoginSuccess}
+      />
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -2480,6 +2713,15 @@ export default function CorbelDashboard({
                 {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
                 <span className="cb-tipr">Tema</span>
               </button>
+              <button
+                type="button"
+                aria-label="Cerrar sesión"
+                onClick={handleLogout}
+                className="cb-dock-btn"
+              >
+                <LogOut size={17} />
+                <span className="cb-tipr">Cerrar sesión</span>
+              </button>
 
               {/* Pending orders popover */}
               <AnimatePresence>
@@ -2546,18 +2788,23 @@ export default function CorbelDashboard({
                 items={[
                   { id: "dashboard", label: "Resumen" },
                   { id: "orders", label: "Pedidos", count: openOrdersCount },
+                  { id: "products", label: "Productos", count: products.length },
                   { id: "customers", label: "Clientes", count: customers.length },
                   { id: "settings", label: "Ajustes" },
                 ]}
               />
             </div>
 
-            <div className="flex items-center gap-2.5 justify-self-end">
+            <div className="flex items-center gap-2 justify-self-end">
+              <a href="/" className="cb-btn cb-btn-sm no-underline">
+                <ExternalLink size={14} />
+                <span className="max-sm:hidden">Ver tienda</span>
+              </a>
               <span
-                className="grid h-11 w-11 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]"
+                className="grid h-10 w-10 place-items-center rounded-full bg-[var(--cb-glass-2)] p-0.5 shadow-[inset_0_0_0_1px_var(--cb-rim)]"
                 title={sender.ownerName}
               >
-                <Avatar initials={initialsOf(sender.ownerName)} hue={24} size={38} />
+                <Avatar initials={initialsOf(sender.ownerName)} hue={24} size={34} />
               </span>
             </div>
           </header>
@@ -2595,10 +2842,23 @@ export default function CorbelDashboard({
                     orders={orders}
                     onOpen={setOpenOrderId}
                     onLabel={setLabelOrderId}
+                    onAskDelete={setConfirmDeleteOrder}
                     onNewOrder={() => {
                       setPrefillCust(null);
                       setNewOrderOpen(true);
                     }}
+                  />
+                )}
+                {view === "products" && (
+                  <ProductsManager
+                    products={products}
+                    categories={categories}
+                    onSaveProduct={handleSaveProduct}
+                    onDeleteProduct={handleDeleteProduct}
+                    onToggleActive={handleToggleProductActive}
+                    onAddCategory={handleAddCategory}
+                    onRemoveCategory={handleRemoveCategory}
+                    toast={toast}
                   />
                 )}
                 {view === "customers" && (
@@ -2633,6 +2893,8 @@ export default function CorbelDashboard({
                   <SettingsView
                     sender={sender}
                     onSaveSender={setSender}
+                    adminAuth={adminAuth}
+                    onSaveAuth={setAdminAuth}
                     products={products}
                     onUpdatePrice={(id, price, wp) =>
                       setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, price, wholesalePrice: wp } : x)))
@@ -2655,11 +2917,78 @@ export default function CorbelDashboard({
           order={orders.find((o) => o.id === openOrderId) ?? null}
           onClose={() => setOpenOrderId(null)}
           onAdvance={advanceOrder}
+          onTogglePaid={toggleOrderPaid}
           onOpenLabel={(id) => {
             setOpenOrderId(null);
             setLabelOrderId(id);
           }}
+          onAskDelete={setConfirmDeleteOrder}
         />
+
+        {/* Confirmation Popup for Deleting an Order */}
+        <AnimatePresence>
+          {confirmDeleteOrder && (
+            <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
+              <motion.div
+                className="absolute inset-0 bg-black/50 backdrop-blur-[5px]"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setConfirmDeleteOrder(null)}
+              />
+              <motion.div
+                role="alertdialog"
+                aria-modal="true"
+                aria-label={`Confirmar eliminación de orden ${confirmDeleteOrder.id}`}
+                initial={{ opacity: 0, scale: 0.94, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 8 }}
+                transition={{ duration: 0.25, ease: EXPO }}
+                className="cb-float relative z-10 grid w-full max-w-[400px] gap-4 rounded-[26px] p-6"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="grid h-11 w-11 flex-none place-items-center rounded-2xl bg-[var(--cb-down-soft)] text-[var(--cb-down)]">
+                    <AlertTriangle size={20} />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-[18px] font-bold leading-snug">
+                      ¿Eliminar pedido {confirmDeleteOrder.id}?
+                    </h2>
+                    <p className="cb-muted mt-1 text-[13px] leading-relaxed">
+                      Esta acción quitará el pedido de la cola y de las métricas del panel. Si el cliente canceló,
+                      puedes eliminarlo sin problema.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="cb-well rounded-2xl p-3 text-xs">
+                  <b className="block font-bold">{confirmDeleteOrder.customerName}</b>
+                  <span className="cb-muted">
+                    {orderUnits(confirmDeleteOrder)} pieza(s) · {cop(orderTotal(confirmDeleteOrder))} COP ·{" "}
+                    {STATUS_LABEL[confirmDeleteOrder.status]}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-ghost"
+                    onClick={() => setConfirmDeleteOrder(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#dc2626] px-4 text-[13.5px] font-bold text-white shadow-sm transition hover:bg-[#b91c1c] cursor-pointer"
+                    onClick={() => handleConfirmDeleteOrder(confirmDeleteOrder)}
+                  >
+                    <Trash2 size={15} /> Sí, eliminar pedido
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
 
         <CustomerSheet
           customer={editCust?.data ?? null}

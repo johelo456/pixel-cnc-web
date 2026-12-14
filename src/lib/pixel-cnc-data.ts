@@ -2,17 +2,57 @@ export type OrderChannel = "web" | "manual";
 export type Scope = "all" | OrderChannel;
 export type OrderStatus = "pendiente" | "produccion" | "listo" | "enviado" | "entregado";
 export type DeliveryType = "envio" | "taller";
-export type ProductCategory = "Rosas y Madres" | "Llaveros" | "Letreros" | "Cartulina";
+export type ProductCategory = string;
+export type PricingMode = "fixed" | "wholesale" | "quote";
+export type DisplayStyle = "grid" | "promo" | "featured";
+
+export const DEFAULT_CATEGORIES: string[] = [
+  "Rosas y Madres",
+  "Llaveros",
+  "Letreros",
+  "Cartulina",
+];
+
+export interface ProductVariant {
+  id: string;
+  label: string;
+  dimensions?: string;
+  price: number;
+  originalPrice?: number;
+  wholesalePrice?: number;
+  minWholesale?: number;
+  image?: string;
+  realPhoto?: string;
+}
 
 export interface CatalogProduct {
   id: string;
   name: string;
   category: ProductCategory;
+  description: string;
+  pricingMode: PricingMode;
+  displayStyle: DisplayStyle;
   price: number;
+  originalPrice?: number;
   wholesalePrice?: number;
   minWholesale?: number;
+  quoteNote?: string;
   customQuote?: boolean;
   image: string;
+  realPhoto?: string;
+  dimensions?: string;
+  material?: string;
+  leadTime?: string;
+  badge?: string;
+  specifications: string[];
+  variants?: ProductVariant[];
+  allowCustomText?: boolean;
+  customTextLabel?: string;
+  customTextPlaceholder?: string;
+  allowPhotoRef?: boolean;
+  rating?: number;
+  soldCount?: number;
+  active?: boolean;
   hue: number;
 }
 
@@ -23,6 +63,7 @@ export interface OrderLine {
   qty: number;
   unitPrice: number;
   customNote?: string;
+  isQuote?: boolean;
   hue: number;
 }
 
@@ -89,9 +130,18 @@ export interface SenderConfig {
   defaultCarrier: string;
 }
 
+export interface AdminAuthConfig {
+  username: string;
+  password: string;
+}
+
+export const DEFAULT_ADMIN_AUTH: AdminAuthConfig = {
+  username: "josue",
+  password: "pixel2026",
+};
+
 /* ── Formatters (COP) ───────────────────────────────────────────────────── */
-export const cop = (n: number) =>
-  `$${Math.round(n).toLocaleString("es-CO")}`;
+export const cop = (n: number) => `$${Math.round(n).toLocaleString("es-CO")}`;
 
 export const copK = (n: number) => {
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
@@ -119,13 +169,7 @@ export function relTime(min: number): string {
   return d === 1 ? "ayer" : `hace ${d} días`;
 }
 
-export const FLOW: OrderStatus[] = [
-  "pendiente",
-  "produccion",
-  "listo",
-  "enviado",
-  "entregado",
-];
+export const FLOW: OrderStatus[] = ["pendiente", "produccion", "listo", "enviado", "entregado"];
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
   pendiente: "Pendiente",
@@ -156,8 +200,9 @@ export const PAYMENTS = [
   "Nequi",
   "Daviplata",
   "Transferencia Bancolombia",
-  "Efectivo",
   "Contraentrega",
+  "Efectivo en taller",
+  "Acordar por WhatsApp",
 ];
 
 export const DEFAULT_SENDER: SenderConfig = {
@@ -171,123 +216,524 @@ export const DEFAULT_SENDER: SenderConfig = {
   defaultCarrier: "Inter Rapidísimo",
 };
 
-/* ── Real PIXEL CNC Product Catalog (using preserved real photos) ───────── */
+/* ── Full Real PIXEL CNC Product Catalog (Unified sizes/variants) ──────── */
 export const CATALOG_PRODUCTS: CatalogProduct[] = [
   {
-    id: "rosa-grande",
-    name: "Rosa en Madera Grande (18 cm)",
+    id: "rosa-madera",
+    name: "Rosa en Madera con Corazón Grabado",
     category: "Rosas y Madres",
-    price: 10000,
-    wholesalePrice: 7500,
-    minWholesale: 6,
-    image: "/images/productos/rosa_mama/01_tamanos.jpg",
-    hue: 12,
-  },
-  {
-    id: "rosa-pequena",
-    name: "Rosa en Madera Pequeña (10 cm)",
-    category: "Rosas y Madres",
+    description:
+      "Corte láser en MDF pintado a mano con base estable. Disponible en dos tamaños (10 cm y 18 cm); personalizamos el corazón con el nombre o fecha especial que prefieras.",
+    pricingMode: "wholesale",
+    displayStyle: "promo",
     price: 5000,
+    originalPrice: 6500,
     wholesalePrice: 3500,
     minWholesale: 6,
     image: "/images/productos/rosa_mama/01_tamanos.jpg",
-    hue: 350,
+    realPhoto: "/images/productos/rosa_mama/02_foto_real.jpg",
+    dimensions: "10 cm y 18 cm",
+    material: "MDF 3 mm pintado + base",
+    leadTime: "Listo en 24h",
+    badge: "Más vendido",
+    specifications: [
+      "Disponible en Pequeña (10 cm) y Grande (18 cm)",
+      "Corazón grabable con cualquier nombre, frase o fecha",
+      "Precio mayorista desde 6 unidades ($3.500 peq. / $7.500 gde.)",
+      "Ideal para Día de las Madres, Amor y Amistad o iglesias",
+    ],
+    variants: [
+      {
+        id: "rosa-18cm",
+        label: "Grande (18 cm)",
+        dimensions: "18 cm de alto",
+        price: 10000,
+        originalPrice: 12500,
+        wholesalePrice: 7500,
+        minWholesale: 6,
+        image: "/images/productos/rosa_mama/01_tamanos.jpg",
+        realPhoto: "/images/productos/rosa_mama/02_foto_real.jpg",
+      },
+      {
+        id: "rosa-10cm",
+        label: "Pequeña (10 cm)",
+        dimensions: "10 cm de alto",
+        price: 5000,
+        originalPrice: 6500,
+        wholesalePrice: 3500,
+        minWholesale: 6,
+        image: "/images/productos/rosa_mama/01_tamanos.jpg",
+        realPhoto: "/images/productos/rosa_mama/02_foto_real.jpg",
+      },
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre o frase en el corazón",
+    customTextPlaceholder: "Ej: Mamá, Abuela, Feliz Día...",
+    rating: 4.9,
+    soldCount: 435,
+    active: true,
+    hue: 12,
   },
   {
     id: "rosa-maceta",
-    name: "Rosa Calada en Maceta MDF (12 cm)",
+    name: "Rosa Calada en Maceta MDF (12 cm) Personalizable",
     category: "Rosas y Madres",
+    description:
+      "Diseño delicado en madera natural con grabado láser de alta precisión en la maceta. Escribe tu frase y mira cómo luce.",
+    pricingMode: "wholesale",
+    displayStyle: "promo",
     price: 6000,
+    originalPrice: 7500,
     wholesalePrice: 4700,
     minWholesale: 6,
     image: "/images/productos/rosa_maceta/01_estudio.jpg",
+    realPhoto: "/images/productos/rosa_maceta/02_foto_real.jpg",
+    dimensions: "12 cm de alto",
+    material: "MDF natural 3 mm + base blanca",
+    leadTime: "Listo en 24h",
+    badge: "Promo 6+",
+    specifications: [
+      "Altura: 12 cm con acabado natural grabado a láser",
+      "Frase 100% personalizable en la maceta",
+      "Desde 6 unidades queda en $4.700 c/u",
+      "Incluye foto real sin editar para garantizar calidad",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Frase grabada en la maceta",
+    customTextPlaceholder: "Ej: FELIZ DÍA Mamá / Te amo Abuela",
+    rating: 4.9,
+    soldCount: 185,
+    active: true,
     hue: 34,
   },
   {
-    id: "letras-cartulina",
-    name: "Letras en Cartulina Metalizada",
-    category: "Cartulina",
-    price: 25000,
+    id: "pack-evento-madres",
+    name: "Recordatorio Rosa + Tarjeta Troquelada para Eventos",
+    category: "Rosas y Madres",
+    description:
+      "Lote de rosas grabadas en la base con el nombre de tu iglesia, empresa o evento + tarjeta kraft con mensaje especial.",
+    pricingMode: "wholesale",
+    displayStyle: "promo",
+    price: 9500,
+    originalPrice: 12000,
+    wholesalePrice: 7000,
+    minWholesale: 12,
+    image: "/images/portadas/dia_madres.jpg",
+    dimensions: "18 cm + tarjeta kraft",
+    material: "MDF pintado + cartulina kraft",
+    leadTime: "2–3 días hábiles",
+    badge: "Lote Eventos",
+    specifications: [
+      "Base personalizada con logo o nombre de iglesia/empresa",
+      "Incluye tarjeta kraft troquelada con versículo o frase",
+      "Descuento mayorista a partir de 12 unidades ($7.000 c/u)",
+      "Envíos empacados con protección a todo Colombia",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre del evento / texto de tarjeta",
+    customTextPlaceholder: "Ej: Iglesia Betesda — Proverbios 31:28",
+    allowPhotoRef: true,
+    rating: 5.0,
+    soldCount: 310,
+    active: true,
+    hue: 355,
+  },
+  {
+    id: "portarretrato-familiar",
+    name: "Portarretrato Familiar Grabado Láser + Frase de Pared",
+    category: "Letreros",
+    description:
+      "Grabamos tu fotografía familiar directamente en madera con altísimo detalle, acompañado de frase en corte láser para tu sala.",
+    pricingMode: "quote",
+    displayStyle: "featured",
+    price: 95000,
+    originalPrice: 115000,
     customQuote: true,
-    image: "/images/productos/letras_cartulina/01_muestra.jpg",
-    hue: 345,
+    quoteNote: "Se cotiza según tamaño del portarretrato (25–40 cm) y longitud de la frase de pared.",
+    image: "/images/productos/letreros/03_portarretrato_familiar.jpg",
+    dimensions: "A medida (desde 30 cm)",
+    material: "MDF 6 mm / Madera natural",
+    leadTime: "3–4 días hábiles",
+    badge: "Estrella CNC",
+    specifications: [
+      "Grabado láser HD a partir de cualquier fotografía familiar",
+      "Incluye letras cortadas para pared (ej. versículo o apellido)",
+      "Acabado profesional listo para colgar o instalar",
+      "Te enviamos montaje previo antes de cortar",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Frase para pared y medidas aproximadas",
+    customTextPlaceholder: "Ej: Yo y mi casa serviremos a Jehová · 60 cm ancho",
+    allowPhotoRef: true,
+    rating: 5.0,
+    soldCount: 64,
+    active: true,
+    hue: 38,
   },
   {
     id: "letrero-negocio",
-    name: "Aviso Colgante para Negocio (MDF)",
+    name: "Aviso Colgante Personalizado para Negocio (MDF)",
     category: "Letreros",
+    description:
+      "Haz destacar la fachada o vitrina de tu local con un aviso en relieve pintado con tus colores corporativos e ícono.",
+    pricingMode: "quote",
+    displayStyle: "featured",
     price: 65000,
+    originalPrice: 78000,
     customQuote: true,
+    quoteNote: "Cotizamos según dimensiones del aviso, número de tablas colgantes y complejidad del logo.",
     image: "/images/productos/letreros/01_clinica_ropa.jpg",
+    dimensions: "A medida (ej. 35×55 cm)",
+    material: "MDF 5.5 mm en capas + pintura",
+    leadTime: "2–4 días hábiles",
+    badge: "Negocios",
+    specifications: [
+      "Corte en relieve 3D con letras e íconos de tu oficio",
+      "Pintura resistente y cuerda o herraje listo para colgar",
+      "100% adaptable a salones, tiendas, cafeterías o consultorios",
+      "Cotización rápida sin compromiso al enviar tu pedido",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre del negocio, colores y medidas",
+    customTextPlaceholder: "Ej: Clínica de Ropa · Azul y blanco · 40×60 cm",
+    allowPhotoRef: true,
+    rating: 4.9,
+    soldCount: 88,
+    active: true,
     hue: 215,
   },
   {
     id: "letrero-hogar",
-    name: "Letrero Decorativo Hogar con Apliques",
+    name: "Letrero Decorativo Hogar con Apliques Dorados",
     category: "Letreros",
+    description:
+      "Letrero colgante con caligrafía en relieve y siluetas metálicas doradas para entrada de casa o regalo de hogar.",
+    pricingMode: "quote",
+    displayStyle: "grid",
     price: 55000,
     customQuote: true,
+    quoteNote: "El precio final depende del tamaño y cantidad de palabras o apliques dorados.",
     image: "/images/productos/letreros/02_marlene_hogar.jpg",
+    dimensions: "A medida (30×48 cm)",
+    material: "MDF pintado + aplique espejo",
+    leadTime: "2–3 días hábiles",
+    badge: "Cotizable",
+    specifications: [
+      "Personalizable con apellido, nombre y bendición del hogar",
+      "Apliques de mariposas, aves o flores en dorado",
+      "Colores a elección (rojo, negro, madera natural, blanco)",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre / frase y color preferido",
+    customTextPlaceholder: "Ej: Familia Molina — Dios nos bendiga · Rojo y dorado",
+    rating: 4.9,
+    soldCount: 73,
+    active: true,
     hue: 4,
   },
   {
-    id: "portarretrato-familiar",
-    name: "Portarretrato Familiar Láser + Frase Pared",
-    category: "Letreros",
-    price: 95000,
+    id: "letras-cartulina",
+    name: "Letras en Cartulina Metalizada + Mariposas 3D",
+    category: "Cartulina",
+    description:
+      "Cortamos cualquier frase, nombre o mensaje en cartulina espejo metalizada para cumpleaños, grados, bodas y Día de las Madres.",
+    pricingMode: "quote",
+    displayStyle: "grid",
+    price: 25000,
     customQuote: true,
-    image: "/images/productos/letreros/03_portarretrato_familiar.jpg",
-    hue: 38,
+    quoteNote: "Cotizamos según la cantidad de palabras, altura de la letra y si incluye mariposas o estrellas.",
+    image: "/images/productos/letras_cartulina/01_muestra.jpg",
+    dimensions: "Según frase (60–120 cm)",
+    material: "Cartulina espejo / metalizada",
+    leadTime: "Listo en 24h",
+    badge: "Cualquier frase",
+    specifications: [
+      "Corte limpio en cartulina espejo roja, dorada, plateada o fucsia",
+      "Opcional set de mariposas 3D a juego",
+      "Escribe tu frase y te confirmamos el valor exacto",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Escribe la frase exacta y color",
+    customTextPlaceholder: "Ej: Feliz Cumpleaños Sofía · Dorado espejo con mariposas",
+    rating: 4.9,
+    soldCount: 156,
+    active: true,
+    hue: 345,
   },
   {
     id: "llavero-foto",
-    name: "Llavero Grabado Láser con Fotografía",
+    name: "Llavero Grabado Láser con Fotografía Real",
     category: "Llaveros",
+    description:
+      "Lleva siempre a tus seres queridos o mascotas grabados a láser con nitidez sobre madera y herraje metálico.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
     price: 12000,
     wholesalePrice: 8500,
     minWholesale: 6,
     image: "/images/productos/llaveros/08_foto_laser_karen.jpg",
+    dimensions: "5.5 cm",
+    material: "Madera + herraje metálico",
+    leadTime: "Listo en 24–48h",
+    badge: "Con tu foto",
+    specifications: [
+      "Grabado láser de retrato a partir de tu foto de WhatsApp",
+      "Opción de incluir nombre o fecha al respaldo",
+      "Descuento desde 6 unidades ($8.500 c/u)",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre / mensaje al respaldo",
+    customTextPlaceholder: "Ej: Karen · Te amo mucho",
+    allowPhotoRef: true,
+    rating: 5.0,
+    soldCount: 132,
+    active: true,
     hue: 28,
   },
   {
     id: "llavero-corp",
-    name: "Llavero Corporativo / Evento (MDF)",
+    name: "Llavero Corporativo con Logo de Empresa (Pack)",
     category: "Llaveros",
+    description:
+      "Merchandising duradero para tu marca. Grabado y corte en la silueta exacta de tu logotipo con opción de tarjeta kraft.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
     price: 4500,
     wholesalePrice: 3200,
     minWholesale: 12,
     image: "/images/productos/llaveros/05_corporativo_nacional.jpg",
+    dimensions: "5–6 cm",
+    material: "MDF / Acrílico + argolla",
+    leadTime: "2–3 días hábiles",
+    badge: "12+ a $3.200",
+    specifications: [
+      "Corte exacto con la forma del logo de tu empresa",
+      "Desde 12 unidades a $3.200 c/u (ideal publicidad)",
+      "Envía tu logo después de confirmar el pedido",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre de empresa / uso (Empresa, Evento, Personal)",
+    customTextPlaceholder: "Ej: Empresa — Nacional de Servicios · 50 uds",
+    allowPhotoRef: true,
+    rating: 4.9,
+    soldCount: 420,
+    active: true,
     hue: 196,
   },
   {
-    id: "llavero-silueta",
-    name: "Llavero Silueta / Celebración Multicolor",
+    id: "llavero-color",
+    name: "Llavero Publicitario Full Color + Silueta Láser",
     category: "Llaveros",
+    description:
+      "Impresión nítida a todo color protegida sobre corte láser de precisión para negocios, panaderías y emprendimientos.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
+    price: 5500,
+    wholesalePrice: 3800,
+    minWholesale: 12,
+    image: "/images/productos/llaveros/01_empresa_color.jpg",
+    dimensions: "5.5 cm",
+    material: "Base MDF + acabado full color",
+    leadTime: "2–3 días hábiles",
+    badge: "Full Color",
+    specifications: [
+      "Colores vivos con acabado brillante duradero",
+      "Desde 12 unidades a $3.800 c/u",
+      "Perfecto para fidelizar clientes de negocios locales",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Texto o nombre del negocio",
+    customTextPlaceholder: "Ej: Panadería / Tienda — adjunto logo",
+    allowPhotoRef: true,
+    rating: 4.9,
+    soldCount: 215,
+    active: true,
+    hue: 22,
+  },
+  {
+    id: "llavero-silueta-h",
+    name: "Llavero Inicial o Emblema Troquelado",
+    category: "Llaveros",
+    description:
+      "Corte de silueta minimalista con iniciales, símbolos profesionales o emblemas corporativos.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
+    price: 4500,
+    wholesalePrice: 3200,
+    minWholesale: 12,
+    image: "/images/productos/llaveros/02_empresa_silueta_h.jpg",
+    dimensions: "5 cm",
+    material: "MDF / Acrílico cortado a láser",
+    leadTime: "Listo en 24–48h",
+    badge: "Silueta",
+    specifications: [
+      "Corte limpio en cualquier letra o silueta",
+      "Mayorista desde 12 unidades ($3.200 c/u)",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Inicial, letra o diseño deseado",
+    customTextPlaceholder: "Ej: Inicial H / Logo propio",
+    allowPhotoRef: true,
+    rating: 4.8,
+    soldCount: 110,
+    active: true,
+    hue: 205,
+  },
+  {
+    id: "llavero-papa",
+    name: "Llavero Celebración Especial (Papá / Cumpleaños)",
+    category: "Llaveros",
+    description:
+      "Diseños temáticos listos para celebrar el Día del Padre, cumpleaños, aniversarios y grados con frase personalizada.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
     price: 5000,
     wholesalePrice: 3500,
     minWholesale: 12,
     image: "/images/productos/llaveros/03_celebracion_papa.jpg",
+    dimensions: "5.5 cm",
+    material: "MDF pintado / grabado",
+    leadTime: "Listo en 24h",
+    badge: "Celebración",
+    specifications: [
+      "Ideal para colegios, empresas e iglesias",
+      "Desde 12 unidades a $3.500 c/u",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Ocasión y frase corta",
+    customTextPlaceholder: "Ej: Feliz Día Papá · Te queremos",
+    rating: 4.9,
+    soldCount: 165,
+    active: true,
     hue: 165,
+  },
+  {
+    id: "llavero-personal",
+    name: "Llavero Personaje / Mascota Silueta a Medida",
+    category: "Llaveros",
+    description:
+      "Convertimos tu personaje favorito, dibujo o mascota en un llavero único cortado con la silueta exacta.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
+    price: 5000,
+    wholesalePrice: 3800,
+    minWholesale: 6,
+    image: "/images/productos/llaveros/04_personal_pollito.jpg",
+    dimensions: "5.5 cm",
+    material: "MDF + acabado color",
+    leadTime: "Listo en 24–48h",
+    badge: "Personal",
+    specifications: [
+      "Corte exacto de cualquier personaje o mascota",
+      "Desde 6 unidades queda en $3.800 c/u",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Personaje, nombre o idea",
+    customTextPlaceholder: "Ej: Perrito + nombre Max",
+    allowPhotoRef: true,
+    rating: 4.9,
+    soldCount: 94,
+    active: true,
+    hue: 48,
+  },
+  {
+    id: "llavero-evento",
+    name: "Llavero Ministerio / Evento / Recordatorio Grupal",
+    category: "Llaveros",
+    description:
+      "Recordatorios grabados a láser para congresos, ministerios, bautizos, matrimonios y reuniones especiales.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
+    price: 4500,
+    wholesalePrice: 3000,
+    minWholesale: 12,
+    image: "/images/productos/llaveros/06_evento_ujieres.jpg",
+    dimensions: "5.5 cm",
+    material: "MDF grabado láser",
+    leadTime: "2 días hábiles",
+    badge: "12+ a $3.000",
+    specifications: [
+      "Grabado limpio de texto, versículo y fecha del evento",
+      "Súper económico por lote: $3.000 desde 12 unidades",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Nombre del evento, cita y fecha",
+    customTextPlaceholder: "Ej: Ministerio de Ujieres · Salmos 100:2",
+    rating: 5.0,
+    soldCount: 280,
+    active: true,
+    hue: 32,
+  },
+  {
+    id: "llavero-fe",
+    name: "Llavero Siluetas de Fe y Regalos con Mensaje",
+    category: "Llaveros",
+    description:
+      "Cruces, corazones, peces y siluetas inspiradoras grabadas en madera natural para regalar con propósito.",
+    pricingMode: "wholesale",
+    displayStyle: "grid",
+    price: 5000,
+    wholesalePrice: 3500,
+    minWholesale: 12,
+    image: "/images/productos/llaveros/07_siluetas_fe.jpg",
+    dimensions: "5.5 cm",
+    material: "Madera MDF natural 3 mm",
+    leadTime: "Listo en 24h",
+    badge: "Personalizable",
+    specifications: [
+      "Variedad de siluetas cortadas con láser de precisión",
+      "Desde 12 unidades a $3.500 c/u",
+    ],
+    allowCustomText: true,
+    customTextLabel: "Silueta y palabra grabada",
+    customTextPlaceholder: "Ej: Corazón con palabra Fe / Nombre",
+    rating: 4.9,
+    soldCount: 148,
+    active: true,
+    hue: 15,
   },
 ];
 
-export function unitPriceFor(prod: CatalogProduct, qty: number): number {
-  if (prod.wholesalePrice && prod.minWholesale && qty >= prod.minWholesale) {
-    return prod.wholesalePrice;
+export function unitPriceFor(
+  prod: CatalogProduct,
+  qty: number,
+  variant?: ProductVariant,
+): number {
+  const basePrice = variant ? variant.price : prod.price;
+  const wp = variant ? variant.wholesalePrice : prod.wholesalePrice;
+  const minW = variant ? variant.minWholesale : prod.minWholesale;
+  if (prod.pricingMode !== "quote" && wp && minW && qty >= minW) {
+    return wp;
+  }
+  return basePrice;
+}
+
+export function minRetailPrice(prod: CatalogProduct): number {
+  if (prod.variants && prod.variants.length > 0) {
+    return Math.min(...prod.variants.map((v) => v.price));
   }
   return prod.price;
 }
 
+export function minWholesaleInfo(prod: CatalogProduct): { price: number; min: number } | null {
+  if (prod.pricingMode !== "wholesale") return null;
+  if (prod.variants && prod.variants.length > 0) {
+    const withW = prod.variants.filter((v) => v.wholesalePrice && v.minWholesale);
+    if (withW.length > 0) {
+      const lowest = withW.reduce((a, b) => ((b.wholesalePrice ?? Infinity) < (a.wholesalePrice ?? Infinity) ? b : a));
+      return { price: lowest.wholesalePrice!, min: lowest.minWholesale! };
+    }
+  }
+  if (prod.wholesalePrice && prod.minWholesale) {
+    return { price: prod.wholesalePrice, min: prod.minWholesale };
+  }
+  return null;
+}
+
 /* ── Order Calculations ─────────────────────────────────────────────────── */
-export const orderSubtotal = (o: Order) =>
-  o.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-
-export const orderTotal = (o: Order) =>
-  orderSubtotal(o) + (o.deliveryType === "envio" ? o.shippingCost : 0);
-
-export const orderUnits = (o: Order) =>
-  o.lines.reduce((s, l) => s + l.qty, 0);
-
+export const orderSubtotal = (o: Order) => o.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+export const orderTotal = (o: Order) => orderSubtotal(o) + (o.deliveryType === "envio" ? o.shippingCost : 0);
+export const orderUnits = (o: Order) => o.lines.reduce((s, l) => s + l.qty, 0);
 export const isOpenOrder = (o: Order) =>
   o.status === "pendiente" || o.status === "produccion" || o.status === "listo";
 
@@ -384,7 +830,7 @@ export const SEED_CUSTOMERS: CustomerProfile[] = [
   },
 ];
 
-/* ── Seed Orders (100% realistic PIXEL CNC Colombia orders) ─────────────── */
+/* ── Seed Orders ────────────────────────────────────────────────────────── */
 function mkHistory(status: OrderStatus, placed: number, channel: OrderChannel): OrderEvent[] {
   const reach = FLOW.indexOf(status);
   return FLOW.slice(0, reach + 1).map((st, i) => ({
@@ -631,20 +1077,20 @@ export const SEED_ORDERS: Order[] = [
     hue: 35,
     channel: "manual",
     deliveryType: "taller",
-    paymentMethod: "Efectivo",
+    paymentMethod: "Efectivo en taller",
     paymentPaid: true,
     status: "entregado",
     placed: 2880,
     shippingCost: 0,
     lines: [
       {
-        productId: "llavero-silueta",
-        name: "Llavero Silueta / Celebración Multicolor",
+        productId: "llavero-color",
+        name: "Llavero Publicitario Full Color + Silueta Láser",
         category: "Llaveros",
         qty: 35,
-        unitPrice: 3500,
+        unitPrice: 3800,
         customNote: "Redondo a color logo Masa Lista + números de pedido",
-        hue: 165,
+        hue: 22,
       },
     ],
     shipping: {
@@ -676,7 +1122,7 @@ export const SEED_ORDERS: Order[] = [
     lines: [
       {
         productId: "letrero-negocio",
-        name: "Aviso Colgante para Negocio (MDF)",
+        name: "Aviso Colgante Personalizado para Negocio (MDF)",
         category: "Letreros",
         qty: 1,
         unitPrice: 68000,
@@ -702,8 +1148,7 @@ export const SEED_ORDERS: Order[] = [
 
 /* ── Historical Monthly Revenue Baseline (in thousands of COP) ──────────── */
 export const MONTHS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
-export const CURRENT_MONTH = 11; // Dic 2026 (0-indexed -> index 11 or 9; let's use index 9 Oct so Nov/Dic show forecast cleanly, or index 10 Nov!)
-export const ACTIVE_MONTH_IDX = 9; // Oct (Nov/Dic = proyección)
+export const ACTIVE_MONTH_IDX = 9;
 
 export const MONTHLY_BASE_K: Record<OrderChannel, Record<"cur" | "prev", number[]>> = {
   web: {
@@ -716,7 +1161,6 @@ export const MONTHLY_BASE_K: Record<OrderChannel, Record<"cur" | "prev", number[
   },
 };
 
-/* Orders volume by day & time block (NOT website visits — actual incoming orders!) */
 export const DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 export const DAYPARTS = ["8 AM – 11 AM", "11 AM – 2 PM", "2 PM – 5 PM", "5 PM – 8 PM"];
 export const DAYPART_SHORT = ["8–11a", "11–2p", "2–5p", "5–8p"];
