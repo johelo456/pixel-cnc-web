@@ -5,6 +5,10 @@
   "keep_vars": true,
   "workers_dev": true,
   "preview_urls": true,
+  "vars": {
+    "NEXT_PUBLIC_SUPABASE_URL": "https://ukjapgixcnebrgadcvcw.supabase.co",
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_atmBsl2yPQ0fCmhuic-xug_MDL5quaL"
+  },
   "assets": {
     "directory": "./out",
     "binding": "ASSETS",
