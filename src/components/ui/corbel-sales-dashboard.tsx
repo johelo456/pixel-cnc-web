@@ -44,6 +44,7 @@ import {
   MapPin,
   Moon,
   Package,
+  Pencil,
   Phone,
   Plus,
   Printer,
@@ -80,6 +81,7 @@ import {
   MONTHLY_BASE_K,
   MONTHS,
   ORDER_HEAT,
+  PAYMENTS,
   SEED_CUSTOMERS,
   SEED_ORDERS,
   STATUS_DOT,
@@ -94,11 +96,14 @@ import {
   orderUnits,
   pct,
   relTime,
+  unitPriceFor,
   type AdminAuthConfig,
   type CatalogProduct,
   type CustomerProfile,
+  type DeliveryType,
   type Order,
   type OrderChannel,
+  type OrderLine,
   type OrderStatus,
   type ProductCategory,
   type Scope,
@@ -1484,12 +1489,14 @@ const ORDER_TABS: { id: OrderTab; label: string }[] = [
 function OrdersView({
   orders,
   onOpen,
+  onEdit,
   onLabel,
   onAskDelete,
   onNewOrder,
 }: {
   orders: Order[];
   onOpen: (id: string) => void;
+  onEdit: (id: string) => void;
   onLabel: (id: string) => void;
   onAskDelete: (order: Order) => void;
   onNewOrder: () => void;
@@ -1642,12 +1649,27 @@ function OrdersView({
                   <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold">
                     {cop(orderTotal(o))}
                     <span className="cb-faint block text-[11px] font-normal">{orderUnits(o)} pza(s)</span>
+                    {o.lines.some((l) => l.unitPrice === 0) && (
+                      <span className="mt-0.5 inline-block rounded-full bg-[var(--cb-warn-soft)] px-1.5 py-px text-[10px] font-bold text-[var(--cb-warn)]">
+                        Por cotizar
+                      </span>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-1.5 max-sm:hidden">
                     <StatusDot s={o.status} />
                   </td>
                   <td className="whitespace-nowrap py-1.5 pl-2 pr-5 text-right max-sm:pr-3" onClick={(e) => e.stopPropagation()}>
                     <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        className="cb-btn cb-btn-sm px-2.5"
+                        title={`Editar precios y factura de ${o.id}`}
+                        aria-label={`Editar pedido ${o.id}`}
+                        onClick={() => onEdit(o.id)}
+                      >
+                        <Pencil size={14} />
+                        <span className="max-md:hidden">Editar</span>
+                      </button>
                       <button
                         type="button"
                         className="cb-btn cb-btn-sm"
@@ -2474,31 +2496,257 @@ function Sheet({
   );
 }
 
+interface EditableOrderLine {
+  productKey: string; // "" for custom service / quote
+  name: string;
+  category: ProductCategory;
+  qty: number;
+  unitPrice: number;
+  customNote: string;
+  hue: number;
+}
+
+function resolveLinePickerKey(line: OrderLine, products: CatalogProduct[]): string {
+  if (!line.productId) return "";
+  const p = products.find((x) => x.id === line.productId);
+  if (!p) return "";
+  if (p.variants && p.variants.length > 0) {
+    const matchedVar = p.variants.find((v) => line.name.includes(v.label));
+    if (matchedVar) return `${p.id}::${matchedVar.id}`;
+  }
+  return p.id;
+}
+
 function OrderSheet({
   order,
+  products,
+  initialEditing = false,
   onClose,
   onAdvance,
   onTogglePaid,
+  onSaveOrder,
   onOpenLabel,
   onAskDelete,
 }: {
   order: Order | null;
+  products: CatalogProduct[];
+  initialEditing?: boolean;
   onClose: () => void;
   onAdvance: (id: string) => void;
   onTogglePaid: (id: string) => void;
+  onSaveOrder: (updated: Order) => void;
   onOpenLabel: (id: string) => void;
   onAskDelete: (order: Order) => void;
 }) {
   const reach = order ? FLOW.indexOf(order.status) : 0;
   const next = order ? FLOW[reach + 1] : undefined;
 
+  const [editing, setEditing] = useState(false);
+  const [draftLines, setDraftLines] = useState<EditableOrderLine[]>([]);
+  const [draftDeliveryType, setDraftDeliveryType] = useState<DeliveryType>("envio");
+  const [draftShippingCost, setDraftShippingCost] = useState(0);
+  const [draftPaymentMethod, setDraftPaymentMethod] = useState(PAYMENTS[0] ?? "Nequi");
+  const [draftPaymentPaid, setDraftPaymentPaid] = useState(false);
+  const [draftShipping, setDraftShipping] = useState<Order["shipping"] | null>(null);
+  const [editErr, setEditErr] = useState("");
+  const lastOpenedKeyRef = useRef<string | null>(null);
+
+  const populateDraft = useCallback(
+    (target: Order) => {
+      setDraftLines(
+        target.lines.map((l) => ({
+          productKey: resolveLinePickerKey(l, products),
+          name: l.name,
+          category: l.category,
+          qty: Math.max(1, l.qty),
+          unitPrice: Math.max(0, l.unitPrice),
+          customNote: l.customNote || "",
+          hue: l.hue ?? 200,
+        })),
+      );
+      setDraftDeliveryType(target.deliveryType);
+      setDraftShippingCost(target.shippingCost);
+      setDraftPaymentMethod(target.paymentMethod || PAYMENTS[0] || "Nequi");
+      setDraftPaymentPaid(target.paymentPaid);
+      setDraftShipping({ ...target.shipping });
+      setEditErr("");
+    },
+    [products],
+  );
+
+  useEffect(() => {
+    if (!order) {
+      lastOpenedKeyRef.current = null;
+      setEditing(false);
+      setEditErr("");
+      return;
+    }
+    const openKey = `${order.id}:${initialEditing ? "edit" : "view"}`;
+    if (lastOpenedKeyRef.current !== openKey) {
+      lastOpenedKeyRef.current = openKey;
+      populateDraft(order);
+      setEditing(Boolean(initialEditing));
+    }
+  }, [order, initialEditing, populateDraft]);
+
+  const startEditing = () => {
+    if (!order) return;
+    populateDraft(order);
+    setEditing(true);
+  };
+
+  const resolvePickerKey = (key: string) => {
+    const [pId, vId] = key.split("::");
+    const p = products.find((x) => x.id === pId);
+    const v = vId ? p?.variants?.find((x) => x.id === vId) : undefined;
+    return { p, v };
+  };
+
+  const updateDraftLine = (idx: number, patch: Partial<EditableOrderLine>) => {
+    setDraftLines((prev) =>
+      prev.map((ln, i) => {
+        if (i !== idx) return ln;
+        const updated = { ...ln, ...patch };
+        if (patch.productKey !== undefined) {
+          if (patch.productKey === "") {
+            if (ln.productKey !== "") updated.name = "";
+          } else {
+            const { p, v } = resolvePickerKey(patch.productKey);
+            if (p) {
+              updated.name = v ? `${p.name} — ${v.label}` : p.name;
+              updated.category = p.category;
+              updated.hue = p.hue;
+              updated.unitPrice = unitPriceFor(p, updated.qty, v);
+            }
+          }
+        }
+        return updated;
+      }),
+    );
+  };
+
+  const addDraftCatalogLine = () => {
+    const first = products[0];
+    const firstVar = first?.variants?.[0];
+    setDraftLines((prev) => [
+      ...prev,
+      {
+        productKey: first ? (firstVar ? `${first.id}::${firstVar.id}` : first.id) : "",
+        name: first ? (firstVar ? `${first.name} — ${firstVar.label}` : first.name) : "Servicio personalizado CNC",
+        category: first?.category ?? "Letreros",
+        qty: 1,
+        unitPrice: first ? unitPriceFor(first, 1, firstVar) : 0,
+        customNote: "",
+        hue: first?.hue ?? 200,
+      },
+    ]);
+  };
+
+  const addDraftCustomLine = () => {
+    setDraftLines((prev) => [
+      ...prev,
+      {
+        productKey: "",
+        name: "",
+        category: "Letreros",
+        qty: 1,
+        unitPrice: 0,
+        customNote: "",
+        hue: 28,
+      },
+    ]);
+  };
+
+  const draftSubtotal = draftLines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+  const draftTotal = draftSubtotal + (draftDeliveryType === "envio" ? draftShippingCost : 0);
+
+  const handleSaveEdits = () => {
+    if (!order || !draftShipping) return;
+    if (!draftShipping.fullName.trim()) {
+      setEditErr("El nombre del cliente no puede quedar vacío.");
+      return;
+    }
+    if (!draftLines.length || draftLines.some((l) => !l.name.trim() || l.qty < 1)) {
+      setEditErr("Cada ítem debe tener una descripción y cantidad mínima de 1.");
+      return;
+    }
+
+    const cleanLines: OrderLine[] = draftLines.map((l) => ({
+      productId: l.productKey ? l.productKey.split("::")[0] : undefined,
+      name: l.name.trim(),
+      category: l.category,
+      qty: Math.max(1, Math.round(l.qty)),
+      unitPrice: Math.max(0, Math.round(l.unitPrice)),
+      customNote: l.customNote.trim() || undefined,
+      isQuote: l.unitPrice <= 0 ? true : undefined,
+      hue: l.hue,
+    }));
+
+    const cleanShipping: Order["shipping"] = {
+      ...draftShipping,
+      fullName: draftShipping.fullName.trim(),
+      phone: draftShipping.phone.trim(),
+      documentId: draftShipping.documentId.trim(),
+      address:
+        draftDeliveryType === "envio"
+          ? draftShipping.address.trim()
+          : draftShipping.address.trim() || "Recoge en taller PIXEL CNC",
+      neighborhood: draftShipping.neighborhood.trim(),
+      city: draftShipping.city.trim() || "Bucaramanga",
+      department: draftShipping.department.trim() || "Santander",
+      carrier: draftDeliveryType === "envio" ? draftShipping.carrier || "Inter Rapidísimo" : "Recoge en taller",
+      guideNumber: draftShipping.guideNumber?.trim() || undefined,
+      notes: draftShipping.notes?.trim() || undefined,
+    };
+
+    const updatedOrder: Order = {
+      ...order,
+      customerName: cleanShipping.fullName,
+      deliveryType: draftDeliveryType,
+      shippingCost: draftDeliveryType === "envio" ? Math.max(0, Math.round(draftShippingCost)) : 0,
+      paymentMethod: draftPaymentMethod,
+      paymentPaid: draftPaymentPaid,
+      lines: cleanLines,
+      shipping: cleanShipping,
+    };
+
+    onSaveOrder(updatedOrder);
+    setEditing(false);
+    setEditErr("");
+  };
+
+  const hasZeroPriceLine = Boolean(order?.lines.some((l) => l.unitPrice === 0));
+
   return (
     <Sheet
       open={!!order}
       onClose={onClose}
-      title={order ? `Orden ${order.id}` : "Orden"}
+      title={order ? (editing ? `Editar ${order.id}` : `Orden ${order.id}`) : "Orden"}
       footer={
-        order && (
+        order &&
+        (editing ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="leading-tight">
+              <span className="cb-faint block text-[11px] font-semibold">Total actualizado</span>
+              <b className="text-[17px] font-bold">{cop(draftTotal)} COP</b>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="cb-btn cb-btn-ghost"
+                onClick={() => {
+                  populateDraft(order);
+                  setEditing(false);
+                }}
+              >
+                Cancelar
+              </button>
+              <button type="button" className="cb-btn cb-btn-ink" onClick={handleSaveEdits}>
+                <Check size={15} /> Guardar cambios
+              </button>
+            </div>
+          </div>
+        ) : (
           <>
             <button
               type="button"
@@ -2508,7 +2756,7 @@ function OrderSheet({
               <Trash2 size={15} /> Eliminar
             </button>
             <button type="button" className="cb-btn" onClick={() => onOpenLabel(order.id)}>
-              <Printer size={15} /> Etiqueta de envío
+              <Printer size={15} /> Etiqueta
             </button>
             {next ? (
               <button type="button" className="cb-btn cb-btn-ink" onClick={() => onAdvance(order.id)}>
@@ -2520,10 +2768,270 @@ function OrderSheet({
               </button>
             )}
           </>
-        )
+        ))
       }
     >
-      {order && (
+      {order && editing && draftShipping ? (
+        <div className="grid gap-4">
+          {/* 1. Edición de artículos, cotizaciones y precios unitarios */}
+          <section className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[14px] font-bold">Artículos, cotización y precios</h3>
+              <div className="flex gap-1.5">
+                <button type="button" className="cb-btn cb-btn-sm" onClick={addDraftCatalogLine}>
+                  <Plus size={13} /> Producto
+                </button>
+                <button type="button" className="cb-btn cb-btn-sm" onClick={addDraftCustomLine}>
+                  <Plus size={13} /> Otro servicio
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-3">
+              {draftLines.map((ln, idx) => (
+                <div key={idx} className="cb-well grid gap-2.5 rounded-2xl p-3">
+                  <div className="flex items-center gap-2">
+                    <select
+                      className="cb-input h-9 flex-1 text-[12.5px]"
+                      value={ln.productKey}
+                      onChange={(e) => updateDraftLine(idx, { productKey: e.target.value })}
+                    >
+                      <option value="">Otro / Trabajo especial o cotización...</option>
+                      {products.flatMap((p) =>
+                        p.variants && p.variants.length > 0
+                          ? p.variants.map((v) => (
+                              <option key={`${p.id}::${v.id}`} value={`${p.id}::${v.id}`}>
+                                {p.name} — {v.label} ({cop(v.price)})
+                              </option>
+                            ))
+                          : [
+                              <option key={p.id} value={p.id}>
+                                {p.name} ({cop(p.price)})
+                              </option>,
+                            ],
+                      )}
+                    </select>
+                    {draftLines.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setDraftLines((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Quitar ítem"
+                        className="cb-muted grid h-9 w-9 flex-none place-items-center rounded-full hover:bg-[var(--cb-down-soft)] hover:text-[var(--cb-down)]"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <label className="grid gap-1">
+                    <span className="cb-faint text-[11px] font-semibold">Nombre del producto o servicio *</span>
+                    <input
+                      className="cb-input h-9 text-[13px]"
+                      placeholder="Ej: Letrero acrílico 50×30 cm, Corte MDF a medida..."
+                      value={ln.name}
+                      onChange={(e) => updateDraftLine(idx, { name: e.target.value })}
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="grid gap-1">
+                      <span className="cb-faint text-[11px] font-semibold">Cantidad</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        className="cb-input h-9 text-[13px]"
+                        value={ln.qty}
+                        onChange={(e) => updateDraftLine(idx, { qty: Math.max(1, Number(e.target.value) || 1) })}
+                      />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-faint text-[11px] font-semibold">Precio unitario (COP)</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        step={500}
+                        placeholder="0"
+                        className="cb-input h-9 text-[13px] font-semibold"
+                        value={ln.unitPrice === 0 ? "" : ln.unitPrice}
+                        onChange={(e) =>
+                          updateDraftLine(idx, { unitPrice: Math.max(0, Number(e.target.value) || 0) })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11.5px]">
+                    <span className="cb-faint">Subtotal ítem</span>
+                    <b className="font-bold">{cop(ln.qty * ln.unitPrice)} COP</b>
+                  </div>
+
+                  <input
+                    className="cb-input h-9 text-[12.5px]"
+                    placeholder="Personalización, medidas, color o nota..."
+                    value={ln.customNote}
+                    onChange={(e) => updateDraftLine(idx, { customNote: e.target.value })}
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* 2. Entrega, costo de envío y pago */}
+          <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-4 sm:grid-cols-2">
+            <h3 className="text-[14px] font-bold sm:col-span-2">Entrega, envío y pago</h3>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Tipo de entrega</span>
+              <select
+                className="cb-input h-9 text-[13px]"
+                value={draftDeliveryType}
+                onChange={(e) => {
+                  const nextType = e.target.value as DeliveryType;
+                  setDraftDeliveryType(nextType);
+                  if (nextType === "taller") setDraftShippingCost(0);
+                  else if (draftShippingCost === 0) setDraftShippingCost(12000);
+                }}
+              >
+                <option value="envio">Envío / Domicilio</option>
+                <option value="taller">Recoge en taller</option>
+              </select>
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Costo de envío (COP)</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={500}
+                placeholder="0"
+                disabled={draftDeliveryType === "taller"}
+                className="cb-input h-9 text-[13px]"
+                value={draftDeliveryType === "taller" || draftShippingCost === 0 ? "" : draftShippingCost}
+                onChange={(e) => setDraftShippingCost(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Método de pago</span>
+              <select
+                className="cb-input h-9 text-[13px]"
+                value={draftPaymentMethod}
+                onChange={(e) => setDraftPaymentMethod(e.target.value)}
+              >
+                {PAYMENTS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 pt-5 text-[13px] font-semibold">
+              <input
+                type="checkbox"
+                checked={draftPaymentPaid}
+                onChange={(e) => setDraftPaymentPaid(e.target.checked)}
+                className="h-4 w-4 accent-[var(--cb-primary)]"
+              />
+              Pago confirmado
+            </label>
+            {draftDeliveryType === "envio" && (
+              <>
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Transportadora</span>
+                  <select
+                    className="cb-input h-9 text-[13px]"
+                    value={draftShipping.carrier}
+                    onChange={(e) => setDraftShipping({ ...draftShipping, carrier: e.target.value })}
+                  >
+                    {CARRIERS.filter((c) => c !== "Recoge en taller").map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Número de guía</span>
+                  <input
+                    className="cb-input h-9 text-[13px]"
+                    placeholder="Opcional"
+                    value={draftShipping.guideNumber || ""}
+                    onChange={(e) => setDraftShipping({ ...draftShipping, guideNumber: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+          </section>
+
+          {/* 3. Datos de cliente / factura */}
+          <section className="grid gap-2.5 border-t border-[var(--cb-line)] pt-4 sm:grid-cols-2">
+            <h3 className="text-[14px] font-bold sm:col-span-2">Datos del cliente / factura</h3>
+            <label className="grid gap-1 sm:col-span-2">
+              <span className="cb-muted text-xs font-semibold">Nombre completo / Empresa *</span>
+              <input
+                className="cb-input h-9 text-[13px]"
+                value={draftShipping.fullName}
+                onChange={(e) => setDraftShipping({ ...draftShipping, fullName: e.target.value })}
+              />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Teléfono / WhatsApp</span>
+              <input
+                className="cb-input h-9 text-[13px]"
+                value={draftShipping.phone}
+                onChange={(e) => setDraftShipping({ ...draftShipping, phone: e.target.value })}
+              />
+            </label>
+            <label className="grid gap-1">
+              <span className="cb-muted text-xs font-semibold">Cédula / NIT</span>
+              <input
+                className="cb-input h-9 text-[13px]"
+                value={draftShipping.documentId}
+                onChange={(e) => setDraftShipping({ ...draftShipping, documentId: e.target.value })}
+              />
+            </label>
+            {draftDeliveryType === "envio" && (
+              <>
+                <label className="grid gap-1 sm:col-span-2">
+                  <span className="cb-muted text-xs font-semibold">Dirección de envío</span>
+                  <input
+                    className="cb-input h-9 text-[13px]"
+                    value={draftShipping.address}
+                    onChange={(e) => setDraftShipping({ ...draftShipping, address: e.target.value })}
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Barrio</span>
+                  <input
+                    className="cb-input h-9 text-[13px]"
+                    value={draftShipping.neighborhood}
+                    onChange={(e) => setDraftShipping({ ...draftShipping, neighborhood: e.target.value })}
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Ciudad</span>
+                  <input
+                    className="cb-input h-9 text-[13px]"
+                    value={draftShipping.city}
+                    onChange={(e) => setDraftShipping({ ...draftShipping, city: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+            <label className="grid gap-1 sm:col-span-2">
+              <span className="cb-muted text-xs font-semibold">Nota de entrega / factura</span>
+              <input
+                className="cb-input h-9 text-[13px]"
+                placeholder="Observaciones adicionales..."
+                value={draftShipping.notes || ""}
+                onChange={(e) => setDraftShipping({ ...draftShipping, notes: e.target.value })}
+              />
+            </label>
+          </section>
+
+          {editErr && <p className="text-[13px] font-semibold text-[var(--cb-down)]">{editErr}</p>}
+        </div>
+      ) : order ? (
         <>
           <div className="cb-faint flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
             <StatusDot s={order.status} />
@@ -2562,7 +3070,17 @@ function OrderSheet({
           </ol>
 
           <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
-            <h3 className="text-[14.5px] font-semibold">Artículos y personalización</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[14.5px] font-semibold">Artículos y personalización</h3>
+              <button
+                type="button"
+                onClick={startEditing}
+                className={`cb-btn cb-btn-sm ${hasZeroPriceLine ? "cb-btn-ink" : ""}`}
+              >
+                <Pencil size={13} />
+                {hasZeroPriceLine ? "Cotizar / Editar precios" : "Editar precios / factura"}
+              </button>
+            </div>
             <ul className="m-0 grid list-none gap-3 p-0">
               {order.lines.map((l, idx) => (
                 <li key={idx} className="flex items-start gap-3">
@@ -2572,7 +3090,7 @@ function OrderSheet({
                   <span className="min-w-0 flex-1">
                     <b className="block font-semibold">{l.name}</b>
                     <small className="cb-faint block text-xs">
-                      {l.qty} × {cop(l.unitPrice)}
+                      {l.qty} × {l.unitPrice > 0 ? cop(l.unitPrice) : "Por cotizar"}
                     </small>
                     {l.customNote && (
                       <span className="mt-1 inline-block rounded-lg bg-[var(--cb-primary-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--cb-primary-ink)]">
@@ -2580,7 +3098,9 @@ function OrderSheet({
                       </span>
                     )}
                   </span>
-                  <b className="whitespace-nowrap font-semibold">{cop(l.qty * l.unitPrice)}</b>
+                  <b className="whitespace-nowrap font-semibold">
+                    {l.unitPrice > 0 ? cop(l.qty * l.unitPrice) : "$0"}
+                  </b>
                 </li>
               ))}
             </ul>
@@ -2612,6 +3132,7 @@ function OrderSheet({
                 {order.shipping.city} ({order.shipping.department})
               </p>
               <p className="cb-muted mt-1">Tel: {order.shipping.phone}</p>
+              {order.shipping.documentId && <p className="cb-muted">Doc: {order.shipping.documentId}</p>}
             </div>
             <div className="cb-well rounded-[14px] p-3.5 text-[12.5px]">
               <h3 className="cb-faint mb-1 text-[11px] font-semibold uppercase">Pago y despacho</h3>
@@ -2658,7 +3179,7 @@ function OrderSheet({
             </ol>
           </section>
         </>
-      )}
+      ) : null}
     </Sheet>
   );
 }
@@ -2824,6 +3345,7 @@ export default function CorbelDashboard({
   const lastLocalOrderWriteRef = useRef(0);
 
   const [openOrderId, setOpenOrderId] = useState<string | null>(null);
+  const [openOrderEditMode, setOpenOrderEditMode] = useState(false);
   const [labelOrderId, setLabelOrderId] = useState<string | null>(null);
   const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
@@ -3149,6 +3671,15 @@ export default function CorbelDashboard({
       void deleteOrderCloud(order.id);
     }
     toast(`Orden ${order.id} eliminada`);
+  };
+
+  const handleUpdateOrder = (updated: Order) => {
+    setOrders((os) => os.map((o) => (o.id === updated.id ? updated : o)));
+    if (cloudConnectedRef.current) {
+      lastLocalOrderWriteRef.current = Date.now();
+      void upsertOrderCloud(updated);
+    }
+    toast(`Pedido ${updated.id} actualizado (${cop(orderTotal(updated))} COP)`);
   };
 
   const handleCreateOrder = (order: Order, newCustomer?: CustomerProfile) => {
@@ -3629,7 +4160,14 @@ export default function CorbelDashboard({
                 {view === "orders" && (
                   <OrdersView
                     orders={orders}
-                    onOpen={setOpenOrderId}
+                    onOpen={(id) => {
+                      setOpenOrderEditMode(false);
+                      setOpenOrderId(id);
+                    }}
+                    onEdit={(id) => {
+                      setOpenOrderEditMode(true);
+                      setOpenOrderId(id);
+                    }}
                     onLabel={setLabelOrderId}
                     onAskDelete={setConfirmDeleteOrder}
                     onNewOrder={() => {
@@ -3720,11 +4258,18 @@ export default function CorbelDashboard({
         {/* Sheets & Shipping Label Modal */}
         <OrderSheet
           order={orders.find((o) => o.id === openOrderId) ?? null}
-          onClose={() => setOpenOrderId(null)}
+          products={products}
+          initialEditing={openOrderEditMode}
+          onClose={() => {
+            setOpenOrderId(null);
+            setOpenOrderEditMode(false);
+          }}
           onAdvance={advanceOrder}
           onTogglePaid={toggleOrderPaid}
+          onSaveOrder={handleUpdateOrder}
           onOpenLabel={(id) => {
             setOpenOrderId(null);
+            setOpenOrderEditMode(false);
             setLabelOrderId(id);
           }}
           onAskDelete={setConfirmDeleteOrder}

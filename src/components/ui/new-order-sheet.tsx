@@ -188,17 +188,24 @@ export function NewOrderSheet({
       prev.map((ln, i) => {
         if (i !== idx) return ln;
         const next = { ...ln, ...patch };
-        if (patch.productId !== undefined && patch.productId !== "") {
-          const { p, v } = resolvePickerKey(patch.productId);
-          if (p) {
-            next.customName = v ? `${p.name} — ${v.label}` : p.name;
-            next.category = p.category;
-            next.hue = p.hue;
-            next.unitPrice = unitPriceFor(p, next.qty, v);
+        if (patch.productId !== undefined) {
+          if (patch.productId === "") {
+            // Al cambiar de un producto del catálogo a "Otro / Trabajo especial", limpiar nombre para escribir directo
+            if (ln.productId !== "") {
+              next.customName = "";
+            }
+          } else {
+            const { p, v } = resolvePickerKey(patch.productId);
+            if (p) {
+              next.customName = v ? `${p.name} — ${v.label}` : p.name;
+              next.category = p.category;
+              next.hue = p.hue;
+              next.unitPrice = unitPriceFor(p, next.qty, v);
+            }
           }
         } else if (patch.qty !== undefined && next.productId) {
           const { p, v } = resolvePickerKey(next.productId);
-          if (p && !p.customQuote) {
+          if (p && !p.customQuote && p.pricingMode !== "quote") {
             next.unitPrice = unitPriceFor(p, next.qty, v);
           }
         }
@@ -433,7 +440,16 @@ export function NewOrderSheet({
                     </label>
                     <label className="grid gap-1">
                       <span className="cb-muted text-xs font-semibold">Costo envío (COP)</span>
-                      <input type="number" min={0} step={500} className="cb-input" value={shippingCost} onChange={(e) => setShippingCost(Number(e.target.value) || 0)} />
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        step={500}
+                        placeholder="0"
+                        className="cb-input"
+                        value={shippingCost === 0 ? "" : shippingCost}
+                        onChange={(e) => setShippingCost(Math.max(0, Number(e.target.value) || 0))}
+                      />
                     </label>
                     <label className="flex cursor-pointer items-center gap-2 pt-5 text-[13px] font-semibold">
                       <input type="checkbox" checked={fragile} onChange={(e) => setFragile(e.target.checked)} className="h-4 w-4 accent-[var(--cb-primary)]" />
@@ -514,10 +530,12 @@ export function NewOrderSheet({
                           <span className="cb-faint text-[11px] font-semibold">Precio unitario (COP)</span>
                           <input
                             type="number"
+                            inputMode="numeric"
                             min={0}
                             step={500}
+                            placeholder="0"
                             className="cb-input h-9 text-[13px]"
-                            value={ln.unitPrice}
+                            value={ln.unitPrice === 0 ? "" : ln.unitPrice}
                             onChange={(e) => updateLine(idx, { unitPrice: Math.max(0, Number(e.target.value) || 0) })}
                           />
                         </label>
