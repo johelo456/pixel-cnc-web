@@ -1,0 +1,26 @@
+{
+  "name": "PIXEL CNC — Taller y Catálogo",
+  "short_name": "PIXEL CNC",
+  "description": "Catálogo de corte y grabado láser y panel de gestión de pedidos PIXEL CNC.",
+  "start_url": "/admin/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121212",
+  "theme_color": "#F75A01",
+  "lang": "es-CO",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

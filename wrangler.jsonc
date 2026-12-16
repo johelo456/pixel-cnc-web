@@ -7,12 +7,15 @@
   "preview_urls": true,
   "vars": {
     "NEXT_PUBLIC_SUPABASE_URL": "https://ukjapgixcnebrgadcvcw.supabase.co",
-    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_atmBsl2yPQ0fCmhuic-xug_MDL5quaL"
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_atmBsl2yPQ0fCmhuic-xug_MDL5quaL",
+    "VAPID_PUBLIC_KEY": "BCziBKp0KofKZJusnH6rhSMVwrTx8ExKGJMWq13e9lgSFV1rrdMbHHb9vpWrAoC91LXOe0Pi_Z0z3gEzkh6SYso",
+    "VAPID_SUBJECT": "mailto:admin@pixelcnc.co"
   },
   "assets": {
     "directory": "./out",
     "binding": "ASSETS",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
   },
   "triggers": {
     "crons": ["0 13 */2 * *"]

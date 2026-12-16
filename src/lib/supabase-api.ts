@@ -211,6 +211,13 @@ export async function getSupabaseAdminSession(): Promise<{ authenticated: boolea
   };
 }
 
+export async function getSupabaseAccessToken(): Promise<string | null> {
+  const sb = getSupabaseClient();
+  if (!sb) return null;
+  const { data } = await sb.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
 export async function updateSupabaseAdminPassword(newPassword: string): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabaseClient();
   if (!sb) return { ok: false, error: "Supabase no está configurado." };
@@ -483,13 +490,131 @@ export async function uploadProductImageSmart(file: File): Promise<string> {
   }
 }
 
-export function subscribeToCloudOrders(onNewOrUpdated: () => void): () => void {
+export interface PushDeviceRecord {
+  endpoint: string;
+  deviceLabel: string;
+  userAgent: string;
+  updatedAt: string;
+}
+
+export async function listAdminPushSubscriptionsCloud(): Promise<{
+  supported: boolean;
+  tableMissing?: boolean;
+  devices: PushDeviceRecord[];
+}> {
+  const sb = getSupabaseClient();
+  if (!sb) return { supported: false, devices: [] };
+
+  const { data, error } = await sb
+    .from("push_subscriptions")
+    .select("endpoint, device_label, user_agent, updated_at")
+    .eq("role", "admin")
+    .order("updated_at", { ascending: false });
+
+  if (error) {
+    if (isMissingTableError(error)) {
+      return { supported: true, tableMissing: true, devices: [] };
+    }
+    return { supported: true, devices: [] };
+  }
+
+  const devices: PushDeviceRecord[] = (data ?? []).map((r) => {
+    const row = r as DbRow;
+    return {
+      endpoint: String(row.endpoint ?? ""),
+      deviceLabel: String(row.device_label ?? "Dispositivo"),
+      userAgent: String(row.user_agent ?? ""),
+      updatedAt: String(row.updated_at ?? ""),
+    };
+  });
+
+  return { supported: true, devices };
+}
+
+export async function upsertAdminPushSubscriptionCloud(sub: {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  deviceLabel: string;
+  userAgent: string;
+}): Promise<{ ok: boolean; tableMissing?: boolean; error?: string }> {
+  const sb = getSupabaseClient();
+  if (!sb) return { ok: false, error: "Supabase no configurado" };
+
+  const { error } = await sb.from("push_subscriptions").upsert(
+    {
+      endpoint: sub.endpoint,
+      p256dh: sub.p256dh,
+      auth: sub.auth,
+      role: "admin",
+      order_id: null,
+      device_label: sub.deviceLabel,
+      user_agent: sub.userAgent.slice(0, 200),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "endpoint" },
+  );
+
+  if (error) {
+    if (isMissingTableError(error)) {
+      return { ok: false, tableMissing: true, error: "Falta ejecutar supabase/push_notifications.sql" };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  return { ok: true };
+}
+
+export async function deleteAdminPushSubscriptionCloud(endpoint: string): Promise<boolean> {
+  const sb = getSupabaseClient();
+  if (!sb) return false;
+  const { error } = await sb.from("push_subscriptions").delete().eq("endpoint", endpoint);
+  return !error;
+}
+
+export async function registerCustomerPushCloud(params: {
+  orderId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  deviceLabel: string;
+  userAgent: string;
+}): Promise<boolean> {
+  const sb = getSupabaseClient();
+  if (!sb) return false;
+  const { data, error } = await sb.rpc("register_customer_push", {
+    p_order_id: params.orderId,
+    p_endpoint: params.endpoint,
+    p_p256dh: params.p256dh,
+    p_auth: params.auth,
+    p_device_label: params.deviceLabel,
+    p_user_agent: params.userAgent.slice(0, 200),
+  });
+  return !error && Boolean(data);
+}
+
+export interface CloudOrderRealtimeEvent {
+  eventType: string;
+  orderId?: string;
+  customerName?: string;
+  deliveryType?: string;
+}
+
+export function subscribeToCloudOrders(
+  onNewOrUpdated: (info: CloudOrderRealtimeEvent) => void,
+): () => void {
   const sb = getSupabaseClient();
   if (!sb) return () => {};
   const channel = sb
     .channel("pixel-cnc-admin-orders")
-    .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
-      onNewOrUpdated();
+    .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, (payload) => {
+      const row = (payload.new || {}) as DbRow;
+      onNewOrUpdated({
+        eventType: String(payload.eventType || "UPDATE"),
+        orderId: typeof row.id === "string" ? row.id : undefined,
+        customerName: typeof row.customer_name === "string" ? row.customer_name : undefined,
+        deliveryType: typeof row.delivery_type === "string" ? row.delivery_type : undefined,
+      });
     })
     .subscribe();
 

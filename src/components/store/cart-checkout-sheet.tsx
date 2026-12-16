@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Bell,
+  BellRing,
   CheckCircle2,
   MapPin,
   MessageCircle,
@@ -30,6 +32,11 @@ import {
 } from "@/lib/pixel-cnc-data";
 import { loadPixelStore, nextOrderNumberFrom } from "@/lib/store-sync";
 import { submitWebOrderToCloud } from "@/lib/supabase-api";
+import {
+  isPushManagerSupported,
+  subscribeCustomerOrderPush,
+  triggerOrderPushNotification,
+} from "@/lib/push-notifications";
 import DepotOrderButton from "@/components/ui/depot-order-button";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -78,6 +85,14 @@ export function CartCheckoutSheet({
 
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
+  const [orderSyncedToCloud, setOrderSyncedToCloud] = useState(false);
+  const [customerPushState, setCustomerPushState] = useState<"idle" | "loading" | "subscribed" | "error">("idle");
+  const [customerPushMsg, setCustomerPushMsg] = useState("");
+  const [canOfferCustomerPush, setCanOfferCustomerPush] = useState(false);
+
+  useEffect(() => {
+    setCanOfferCustomerPush(isPushManagerSupported());
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -88,6 +103,9 @@ export function CartCheckoutSheet({
       if (showReceipt) {
         setShowReceipt(false);
         setCreatedOrder(null);
+        setOrderSyncedToCloud(false);
+        setCustomerPushState("idle");
+        setCustomerPushMsg("");
       }
     }
   }, [open, sender.defaultCarrier, showReceipt]);
@@ -179,10 +197,18 @@ export function CartCheckoutSheet({
     };
 
     setCreatedOrder(order);
+    setOrderSyncedToCloud(false);
+    setCustomerPushState("idle");
+    setCustomerPushMsg("");
     // Persist directly to Supabase via secure RPC (falls back to localStorage if SQL schema not yet run)
-    submitWebOrderToCloud(order, customer).then(({ orderId }) => {
-      if (orderId && orderId !== order.id) {
-        setCreatedOrder((cur) => (cur ? { ...cur, id: orderId } : { ...order, id: orderId }));
+    submitWebOrderToCloud(order, customer).then(({ orderId, syncedToCloud }) => {
+      const finalId = orderId || order.id;
+      setOrderSyncedToCloud(syncedToCloud);
+      if (finalId !== order.id) {
+        setCreatedOrder((cur) => (cur ? { ...cur, id: finalId } : { ...order, id: finalId }));
+      }
+      if (syncedToCloud) {
+        void triggerOrderPushNotification(finalId);
       }
     });
   };
@@ -312,6 +338,42 @@ export function CartCheckoutSheet({
                 </div>
 
                 <div className="grid gap-2.5 pb-[max(8px,env(safe-area-inset-bottom))]">
+                  {orderSyncedToCloud && canOfferCustomerPush && (
+                    customerPushState === "subscribed" ? (
+                      <div className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-50 px-3.5 py-2.5 text-center text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">
+                        <BellRing size={15} className="flex-none" />
+                        ¡Aviso activado! Te notificaremos aquí cuando tu pedido cambie de estado.
+                      </div>
+                    ) : (
+                      <div className="grid gap-1">
+                        <button
+                          type="button"
+                          disabled={customerPushState === "loading"}
+                          onClick={async () => {
+                            if (!createdOrder) return;
+                            setCustomerPushState("loading");
+                            setCustomerPushMsg("");
+                            const res = await subscribeCustomerOrderPush(createdOrder.id);
+                            if (res.ok) {
+                              setCustomerPushState("subscribed");
+                            } else {
+                              setCustomerPushState("error");
+                              setCustomerPushMsg(res.error || "No se pudo activar el aviso.");
+                            }
+                          }}
+                          className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-orange-200 bg-orange-50 text-xs font-extrabold text-[#c93e00] transition hover:bg-orange-100 disabled:opacity-60 cursor-pointer"
+                        >
+                          <Bell size={15} />
+                          {customerPushState === "loading"
+                            ? "Activando aviso..."
+                            : "Avisarme por notificación cuando esté listo"}
+                        </button>
+                        {customerPushState === "error" && customerPushMsg && (
+                          <p className="text-center text-[11px] font-medium text-[#63676c]">{customerPushMsg}</p>
+                        )}
+                      </div>
+                    )
+                  )}
                   <button
                     type="button"
                     onClick={openWhatsAppSummary}

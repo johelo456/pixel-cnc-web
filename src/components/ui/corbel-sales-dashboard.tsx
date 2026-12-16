@@ -26,6 +26,8 @@ import {
   AlertTriangle,
   ArrowUp,
   Bell,
+  BellOff,
+  BellRing,
   Check,
   Clock,
   Cloud,
@@ -36,6 +38,7 @@ import {
   Globe,
   Info,
   KeyRound,
+  Laptop,
   LayoutGrid,
   LogOut,
   MapPin,
@@ -47,8 +50,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings,
   ShoppingCart,
+  Smartphone,
   Store,
   Sun,
   Tag,
@@ -56,6 +61,8 @@ import {
   Truck,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -112,11 +119,13 @@ import { AdminAuthGate } from "@/components/ui/admin-auth-gate";
 import { isSupabaseConfigured } from "@/lib/supabase-client";
 import {
   addCategoryCloud,
+  deleteAdminPushSubscriptionCloud,
   deleteCategoryCloud,
   deleteOrderCloud,
   deleteProductCloud,
   fetchAdminDataFromCloud,
   getSupabaseAdminSession,
+  listAdminPushSubscriptionsCloud,
   saveStoreSettingsCloud,
   seedDemoOrdersToCloud,
   signOutSupabaseAdmin,
@@ -125,7 +134,27 @@ import {
   upsertCustomerCloud,
   upsertOrderCloud,
   upsertProductCloud,
+  type PushDeviceRecord,
 } from "@/lib/supabase-api";
+import {
+  fetchPushServerConfig,
+  getCurrentPushSubscription,
+  getNotificationPermission,
+  getSoundEnabled,
+  isIosDevice,
+  isStandalonePwa,
+  notifyCustomerStatusPush,
+  playOrderChime,
+  registerPixelServiceWorker,
+  sendAdminTestPush,
+  setSoundEnabled,
+  showLocalOsNotification,
+  subscribeAdminDevicePush,
+  syncTaskbarAndAppBadge,
+  unsubscribeAdminDevicePush,
+  type NotificationPermissionState,
+  type PushServerConfig,
+} from "@/lib/push-notifications";
 
 export type CloudStatus = "local" | "connected" | "schema-missing";
 
@@ -1798,6 +1827,18 @@ function SettingsView({
   cloudSyncing,
   onSyncCloud,
   onSeedDemoOrdersCloud,
+  pushPermission,
+  pushEndpoint,
+  pushDevices,
+  pushTableMissing,
+  pushServerConfig,
+  pushBusy,
+  soundEnabled,
+  onEnablePush,
+  onDisablePush,
+  onTestPush,
+  onRemovePushDevice,
+  onToggleSound,
   toast,
 }: {
   sender: SenderConfig;
@@ -1817,6 +1858,18 @@ function SettingsView({
   cloudSyncing: boolean;
   onSyncCloud: () => void;
   onSeedDemoOrdersCloud: () => void;
+  pushPermission: NotificationPermissionState;
+  pushEndpoint: string | null;
+  pushDevices: PushDeviceRecord[];
+  pushTableMissing: boolean;
+  pushServerConfig: PushServerConfig | null;
+  pushBusy: boolean;
+  soundEnabled: boolean;
+  onEnablePush: () => void;
+  onDisablePush: () => void;
+  onTestPush: () => void;
+  onRemovePushDevice: (endpoint: string) => void;
+  onToggleSound: (enabled: boolean) => void;
   toast: (t: string) => void;
 }) {
   const cloudMode = isSupabaseConfigured();
@@ -1825,6 +1878,14 @@ function SettingsView({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPass, setSavingPass] = useState(false);
+  const [iosNeedsHomeScreen, setIosNeedsHomeScreen] = useState(false);
+
+  useEffect(() => {
+    setIosNeedsHomeScreen(isIosDevice() && !isStandalonePwa());
+  }, []);
+
+  const deviceActive = pushPermission === "granted" && (Boolean(pushEndpoint) || !cloudMode);
+  const bgPushReady = Boolean(pushEndpoint) && !pushTableMissing && (!pushServerConfig?.reachable || pushServerConfig.pushConfigured);
 
   useEffect(() => setDraft(sender), [sender]);
   useEffect(() => setAuthDraft(adminAuth), [adminAuth]);
@@ -1901,6 +1962,190 @@ function SettingsView({
             )}
           </div>
         </div>
+      </section>
+
+      {/* Notificaciones Push (Celular Android/iPhone y PC Barra de Tareas) */}
+      <section className="cb-pane grid gap-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span
+              className={`grid h-10 w-10 flex-none place-items-center rounded-2xl ${
+                deviceActive
+                  ? "bg-[var(--cb-up-soft)] text-[var(--cb-up)]"
+                  : pushPermission === "denied"
+                    ? "bg-[var(--cb-down-soft)] text-[var(--cb-down)]"
+                    : "cb-well cb-muted"
+              }`}
+            >
+              {deviceActive ? <BellRing size={18} /> : pushPermission === "denied" ? <BellOff size={18} /> : <Bell size={18} />}
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[16px] font-semibold leading-tight">
+                  Notificaciones Push (Celular y barra de tareas PC)
+                </h2>
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                    bgPushReady
+                      ? "bg-[var(--cb-up-soft)] text-[var(--cb-up)]"
+                      : pushPermission === "granted"
+                        ? "bg-[var(--cb-warn-soft)] text-[var(--cb-warn)]"
+                        : pushPermission === "denied"
+                          ? "bg-[var(--cb-down-soft)] text-[var(--cb-down)]"
+                          : "cb-well cb-muted"
+                  }`}
+                >
+                  {bgPushReady
+                    ? "Push activo en segundo plano"
+                    : pushPermission === "granted"
+                      ? "Alertas activas en navegador"
+                      : pushPermission === "denied"
+                        ? "Bloqueadas en navegador"
+                        : "Sin activar"}
+                </span>
+              </div>
+              <p className="cb-faint mt-0.5 text-[12.5px]">
+                Recibe alertas instantáneas cuando entre un pedido nuevo en tu celular (pantalla bloqueada o barra de estado) y en Windows/Mac (barra de tareas y centro de notificaciones).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!deviceActive ? (
+              <button
+                type="button"
+                className="cb-btn cb-btn-sm cb-btn-ink"
+                onClick={onEnablePush}
+                disabled={pushBusy || iosNeedsHomeScreen}
+              >
+                <BellRing size={14} />
+                {pushBusy ? "Activando..." : "Activar en este dispositivo"}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="cb-btn cb-btn-sm cb-btn-ink"
+                  onClick={onTestPush}
+                  disabled={pushBusy}
+                >
+                  <Send size={14} />
+                  {pushBusy ? "Enviando..." : "Probar notificación ahora"}
+                </button>
+                <button
+                  type="button"
+                  className="cb-btn cb-btn-sm"
+                  onClick={onDisablePush}
+                  disabled={pushBusy}
+                >
+                  <BellOff size={14} /> Desactivar aquí
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {iosNeedsHomeScreen && (
+          <div className="rounded-2xl bg-[var(--cb-warn-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--cb-warn)]">
+            <b>¿Estás en iPhone o iPad?</b> Apple requiere instalar la web como app para recibir Push: toca el botón{" "}
+            <b>Compartir</b> en Safari → <b>&ldquo;Añadir a pantalla de inicio&rdquo;</b> y ábrela desde el ícono PIXEL CNC.
+          </div>
+        )}
+
+        {pushTableMissing && (
+          <div className="rounded-2xl bg-[var(--cb-warn-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--cb-warn)]">
+            <b>Falta crear la tabla de Push en Supabase:</b> ejecuta{" "}
+            <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11px]">supabase/push_notifications.sql</code>{" "}
+            en <b>Supabase → SQL Editor → Run</b> para guardar dispositivos y enviar alertas con la app cerrada.
+          </div>
+        )}
+
+        {!pushTableMissing && pushServerConfig?.reachable && !pushServerConfig.pushConfigured && (
+          <div className="rounded-2xl bg-[var(--cb-warn-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--cb-warn)]">
+            <b>Casi listo para Push con el navegador cerrado:</b> agrega en Cloudflare (<b>pixel-cnc → Settings → Variables and secrets</b>) los secretos faltantes:{" "}
+            <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11px]">
+              {pushServerConfig.missingSecrets.join(", ")}
+            </code>
+            . Mientras tanto, las alertas en la barra de tareas ya funcionan con el panel abierto o minimizado.
+          </div>
+        )}
+
+        {/* Sonido de timbre en el taller */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--cb-line)] pt-3.5">
+          <div className="flex items-center gap-2.5">
+            {soundEnabled ? <Volume2 size={17} className="cb-muted" /> : <VolumeX size={17} className="cb-faint" />}
+            <div>
+              <b className="block text-[13.5px] font-semibold">Sonido de alerta en el taller</b>
+              <small className="cb-faint text-xs">Reproduce un timbre suave cada vez que entra un pedido nuevo.</small>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="cb-btn cb-btn-sm cb-btn-ghost"
+              onClick={() => playOrderChime()}
+            >
+              Probar sonido
+            </button>
+            <Segmented<"on" | "off">
+              small
+              label="Sonido de alerta"
+              items={[
+                { id: "on", label: "Activo" },
+                { id: "off", label: "Silencio" },
+              ]}
+              value={soundEnabled ? "on" : "off"}
+              onChange={(v) => onToggleSound(v === "on")}
+            />
+          </div>
+        </div>
+
+        {/* Lista de dispositivos conectados */}
+        {pushDevices.length > 0 && (
+          <div className="grid gap-2 border-t border-[var(--cb-line)] pt-3.5">
+            <p className="cb-muted text-xs font-semibold">
+              Dispositivos vinculados para recibir pedidos ({pushDevices.length})
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {pushDevices.map((d) => {
+                const isMobile = /Android|iPhone|iPad|Celular/i.test(`${d.deviceLabel} ${d.userAgent}`);
+                const isThisDevice = Boolean(pushEndpoint && d.endpoint === pushEndpoint);
+                return (
+                  <div
+                    key={d.endpoint}
+                    className="cb-well flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-xs"
+                  >
+                    <span className="grid h-8 w-8 flex-none place-items-center rounded-xl bg-[var(--cb-surface)] text-[var(--cb-text)]">
+                      {isMobile ? <Smartphone size={15} /> : <Laptop size={15} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <b className="truncate font-semibold">{d.deviceLabel}</b>
+                        {isThisDevice && (
+                          <span className="rounded-full bg-[var(--cb-up-soft)] px-1.5 py-px text-[10px] font-bold text-[var(--cb-up)]">
+                            Este equipo
+                          </span>
+                        )}
+                      </div>
+                      <small className="cb-faint block truncate text-[11px]">
+                        Activo · {d.updatedAt ? new Date(d.updatedAt).toLocaleDateString("es-CO") : "Hoy"}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="cb-btn cb-btn-ghost cb-btn-sm px-2 text-[var(--cb-down)]"
+                      title="Desvincular este dispositivo"
+                      aria-label={`Desvincular ${d.deviceLabel}`}
+                      onClick={() => onRemovePushDevice(d.endpoint)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Remitente para etiquetas de envío */}
@@ -2588,9 +2833,38 @@ export default function CorbelDashboard({
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [hydrated, setHydrated] = useState(false);
 
+  const [pushPermission, setPushPermission] = useState<NotificationPermissionState>("default");
+  const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
+  const [pushDevices, setPushDevices] = useState<PushDeviceRecord[]>([]);
+  const [pushTableMissing, setPushTableMissing] = useState(false);
+  const [pushServerConfig, setPushServerConfig] = useState<PushServerConfig | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [soundEnabled, setSoundEnabledState] = useState(true);
+  const soundEnabledRef = useRef(true);
+
   useEffect(() => {
     cloudConnectedRef.current = cloudStatus === "connected";
   }, [cloudStatus]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  const refreshPushState = useCallback(async () => {
+    setPushPermission(getNotificationPermission());
+    const [sub, serverCfg] = await Promise.all([
+      getCurrentPushSubscription(),
+      fetchPushServerConfig(),
+    ]);
+    setPushEndpoint(sub?.endpoint ?? null);
+    setPushServerConfig(serverCfg);
+
+    if (isSupabaseConfigured()) {
+      const list = await listAdminPushSubscriptionsCloud();
+      setPushTableMissing(Boolean(list.tableMissing));
+      setPushDevices(list.devices);
+    }
+  }, []);
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -2672,19 +2946,79 @@ export default function CorbelDashboard({
     };
   }, []);
 
-  /* Once authenticated in cloud mode, load live Postgres tables & listen for Realtime orders */
+  /* Once authenticated, register SW, load push status, handle deep-links & listen for Realtime orders */
   useEffect(() => {
-    if (!hydrated || !authenticated || !isSupabaseConfigured()) return;
-    void loadFromCloud(false);
+    if (!hydrated || !authenticated) return;
 
-    const unsubscribe = subscribeToCloudOrders(() => {
-      void loadFromCloud(false);
-      if (Date.now() - lastLocalOrderWriteRef.current > 3000) {
-        toast("Nuevo pedido recibido en vivo");
+    setSoundEnabledState(getSoundEnabled());
+    void registerPixelServiceWorker().then(() => refreshPushState());
+
+    // Abrir orden directa si el usuario tocó una notificación push (?order=#PC-1050)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const orderFromUrl = params.get("order");
+      if (orderFromUrl) {
+        setView("orders");
+        setOpenOrderId(orderFromUrl);
+        window.history.replaceState({}, "", window.location.pathname);
       }
-    });
-    return () => unsubscribe();
-  }, [hydrated, authenticated, loadFromCloud, toast]);
+    } catch {
+      // ignore URL parsing errors
+    }
+
+    // Escuchar mensajes del Service Worker (clic en notificación o push recibido en vivo)
+    const onSwMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "OPEN_ORDER" && typeof msg.orderId === "string") {
+        setView("orders");
+        setOpenOrderId(msg.orderId);
+      } else if (msg.type === "PUSH_RECEIVED") {
+        if (isSupabaseConfigured()) void loadFromCloud(false);
+        if (soundEnabledRef.current) playOrderChime();
+      }
+    };
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+    }
+
+    let unsubscribe = () => {};
+    if (isSupabaseConfigured()) {
+      void loadFromCloud(false);
+      unsubscribe = subscribeToCloudOrders((info) => {
+        void loadFromCloud(false);
+        if (
+          info.eventType === "INSERT" &&
+          Date.now() - lastLocalOrderWriteRef.current > 3000
+        ) {
+          const idLabel = info.orderId ? ` ${info.orderId}` : "";
+          const who = info.customerName ? ` de ${info.customerName}` : "";
+          toast(`Nuevo pedido${idLabel}${who}`);
+          if (soundEnabledRef.current) playOrderChime();
+
+          // Aviso inmediato en barra de tareas / centro de notificaciones (misma tag evita duplicados con Push)
+          void showLocalOsNotification({
+            title: `Nuevo pedido${idLabel} — ${sender.storeName}`,
+            body: info.customerName
+              ? `${info.customerName} acaba de realizar un pedido.`
+              : "Entró un nuevo pedido al taller.",
+            url: info.orderId ? `/admin/?order=${encodeURIComponent(info.orderId)}` : "/admin/",
+            orderId: info.orderId || null,
+            tag: info.orderId ? `order-${info.orderId}` : "pixel-cnc-order",
+            requireInteraction: true,
+          });
+        }
+      });
+    }
+
+    return () => {
+      unsubscribe();
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      }
+    };
+  }, [hydrated, authenticated, loadFromCloud, refreshPushState, sender.storeName, toast]);
 
   /* Listen for live orders placed from the customer storefront (local mode / same browser tabs) */
   useEffect(() => {
@@ -2777,6 +3111,7 @@ export default function CorbelDashboard({
     if (cloudConnectedRef.current) {
       lastLocalOrderWriteRef.current = Date.now();
       void upsertOrderCloud(updated);
+      void notifyCustomerStatusPush(id, next, STATUS_LABEL[next]);
     }
     toast(`Orden ${id} marcada como ${STATUS_LABEL[next].toLowerCase()}`);
   };
@@ -2929,7 +3264,65 @@ export default function CorbelDashboard({
     setAuthenticated(false);
   };
 
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    const res = await subscribeAdminDevicePush();
+    await refreshPushState();
+    setPushBusy(false);
+
+    if (!res.ok) {
+      toast(res.error || "No se pudieron activar las notificaciones");
+      return;
+    }
+    if (res.tableMissing) {
+      toast("Permiso concedido. Ejecuta push_notifications.sql en Supabase para Push en segundo plano.");
+    } else if (res.mode === "web-push") {
+      toast("Notificaciones Push activadas en este dispositivo");
+      if (soundEnabledRef.current) playOrderChime();
+    } else {
+      toast("Alertas del sistema activadas en este navegador");
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    await unsubscribeAdminDevicePush();
+    await refreshPushState();
+    setPushBusy(false);
+    toast("Notificaciones desactivadas en este dispositivo");
+  };
+
+  const handleTestPush = async () => {
+    setPushBusy(true);
+    const res = await sendAdminTestPush(pushEndpoint || undefined);
+    setPushBusy(false);
+    toast(res.message);
+  };
+
+  const handleRemovePushDevice = async (endpoint: string) => {
+    if (endpoint === pushEndpoint) {
+      await handleDisablePush();
+      return;
+    }
+    await deleteAdminPushSubscriptionCloud(endpoint);
+    await refreshPushState();
+    toast("Dispositivo desvinculado");
+  };
+
+  const handleToggleSound = (enabled: boolean) => {
+    setSoundEnabledState(enabled);
+    setSoundEnabled(enabled);
+    if (enabled) playOrderChime();
+    toast(enabled ? "Sonido de aviso activado" : "Sonido de aviso silenciado");
+  };
+
   const openOrdersCount = orders.filter(isOpenOrder).length;
+
+  /* Mantener actualizado el contador en la pestaña y en el ícono de barra de tareas / PWA */
+  useEffect(() => {
+    if (!hydrated || !authenticated) return;
+    syncTaskbarAndAppBadge(openOrdersCount, `${sender.storeName} — Panel Admin`);
+  }, [hydrated, authenticated, openOrdersCount, sender.storeName]);
   const nextOrderNumber = useMemo(() => {
     const nums = orders.map((o) => Number(o.id.replace(/\D/g, "")) || 1048);
     return Math.max(1048, ...nums) + 1;
@@ -3071,7 +3464,41 @@ export default function CorbelDashboard({
                             </button>
                           </li>
                         ))}
+                        {openOrdersCount === 0 && (
+                          <li className="cb-faint px-4 py-4 text-center text-xs">
+                            No hay pedidos pendientes en este momento.
+                          </li>
+                        )}
                       </ul>
+                      <div className="flex items-center justify-between gap-2 border-t border-[var(--cb-line)] bg-[var(--cb-surface-2)] px-4 py-2.5 text-xs">
+                        {pushPermission === "granted" && (pushEndpoint || !isSupabaseConfigured()) ? (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--cb-up)]">
+                              <BellRing size={13} /> Push activo aquí
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBell(false);
+                                go("settings");
+                              }}
+                              className="font-semibold text-[var(--cb-primary-ink)] underline underline-offset-2"
+                            >
+                              Gestionar
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={pushBusy}
+                            onClick={() => void handleEnablePush()}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--cb-pill)] px-3 py-1.5 text-xs font-bold text-[var(--cb-on-pill)]"
+                          >
+                            <BellRing size={13} />
+                            {pushBusy ? "Activando..." : "Activar alertas en celular / PC"}
+                          </button>
+                        )}
+                      </div>
                     </motion.div>
                   </div>
                 )}
@@ -3270,6 +3697,18 @@ export default function CorbelDashboard({
                     cloudSyncing={cloudSyncing}
                     onSyncCloud={() => void loadFromCloud(true)}
                     onSeedDemoOrdersCloud={() => void handleSeedDemoOrdersCloud()}
+                    pushPermission={pushPermission}
+                    pushEndpoint={pushEndpoint}
+                    pushDevices={pushDevices}
+                    pushTableMissing={pushTableMissing}
+                    pushServerConfig={pushServerConfig}
+                    pushBusy={pushBusy}
+                    soundEnabled={soundEnabled}
+                    onEnablePush={() => void handleEnablePush()}
+                    onDisablePush={() => void handleDisablePush()}
+                    onTestPush={() => void handleTestPush()}
+                    onRemovePushDevice={(ep) => void handleRemovePushDevice(ep)}
+                    onToggleSound={handleToggleSound}
                     toast={toast}
                   />
                 )}
