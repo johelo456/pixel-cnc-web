@@ -65,6 +65,34 @@ export function PixelStorefront() {
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const promosRef = useRef<HTMLElement>(null);
+  const logoTapsRef = useRef<number[]>([]);
+
+  /* Acceso oculto por teclado en PC (Ctrl+Shift+A o Alt+Shift+A) — 0 botones visibles en la tienda */
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.altKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        window.location.href = "/admin/";
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const handleBrandLogoTap = () => {
+    const now = Date.now();
+    const recent = [...logoTapsRef.current.filter((t) => now - t < 2400), now];
+    logoTapsRef.current = recent;
+    if (recent.length >= 5) {
+      logoTapsRef.current = [];
+      window.location.href = "/admin/";
+      return;
+    }
+    setActiveCategory("Todo");
+    setQuickFilter("all");
+    setSearch("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   /* Live sync with Supabase cloud + local fallback */
   useEffect(() => {
@@ -281,15 +309,10 @@ export function PixelStorefront() {
       <header className="sticky top-0 z-40 bg-white/95 shadow-[0_2px_14px_-6px_rgba(0,0,0,0.12)] backdrop-blur-md">
         <div className="bg-gradient-to-r from-[#ff6a14] via-[#F75A01] to-[#d94600] px-3 py-2.5 sm:px-5">
           <div className="mx-auto flex max-w-6xl items-center gap-2.5 sm:gap-3.5">
-            {/* Brand logo */}
+            {/* Brand logo (1 tap resets catalog; 5 rapid taps opens private /admin/ inside installed PWA) */}
             <button
               type="button"
-              onClick={() => {
-                setActiveCategory("Todo");
-                setQuickFilter("all");
-                setSearch("");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
+              onClick={handleBrandLogoTap}
               className="flex flex-none items-center gap-2 cursor-pointer"
             >
               <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#151515] p-1.5 shadow-sm ring-1 ring-white/20">

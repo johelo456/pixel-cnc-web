@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  BellRing,
   Camera,
   Check,
   Eye,
@@ -74,7 +75,7 @@ const PRICING_MODE_META: Record<PricingMode, { label: string; desc: string }> = 
 interface ProductsManagerProps {
   products: CatalogProduct[];
   categories: string[];
-  onSaveProduct: (product: CatalogProduct) => void;
+  onSaveProduct: (product: CatalogProduct, options?: { isNew?: boolean; notifyCustomers?: boolean }) => void;
   onDeleteProduct: (id: string) => void;
   onToggleActive: (id: string) => void;
   onAddCategory: (name: string) => void;
@@ -439,10 +440,13 @@ export function ProductsManager({
         categories={categories}
         onClose={() => setEditing(null)}
         onAddCategory={onAddCategory}
-        onSave={(prod) => {
-          onSaveProduct(prod);
+        onSave={(prod, notifyCustomers) => {
+          const wasNew = Boolean(editing?.isNew);
+          onSaveProduct(prod, { isNew: wasNew, notifyCustomers });
           setEditing(null);
-          toast(editing?.isNew ? `"${prod.name}" añadido a la tienda` : `"${prod.name}" actualizado`);
+          if (!wasNew || !notifyCustomers) {
+            toast(wasNew ? `"${prod.name}" añadido a la tienda` : `"${prod.name}" actualizado`);
+          }
         }}
       />
     </div>
@@ -465,12 +469,13 @@ function ProductEditorSheet({
   categories: string[];
   onClose: () => void;
   onAddCategory: (name: string) => void;
-  onSave: (prod: CatalogProduct) => void;
+  onSave: (prod: CatalogProduct, notifyCustomers: boolean) => void;
 }) {
   const [draft, setDraft] = useState<CatalogProduct | null>(initial);
   const [specsText, setSpecsText] = useState("");
   const [quickCat, setQuickCat] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [notifyCustomers, setNotifyCustomers] = useState(true);
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const realFileRef = useRef<HTMLInputElement>(null);
@@ -479,10 +484,11 @@ function ProductEditorSheet({
     if (initial) {
       setDraft(initial);
       setSpecsText((initial.specifications || []).join("\n"));
+      setNotifyCustomers(isNew);
       setErr("");
       setQuickCat("");
     }
-  }, [initial]);
+  }, [initial, isNew]);
 
   const handleUpload = async (file: File | undefined, field: "image" | "realPhoto") => {
     if (!file || !draft) return;
@@ -561,15 +567,18 @@ function ProductEditorSheet({
     const cleanVariants = (draft.variants || []).filter((v) => v.label.trim());
     const minVarPrice = cleanVariants.length ? Math.min(...cleanVariants.map((v) => v.price)) : draft.price;
 
-    onSave({
-      ...draft,
-      name: draft.name.trim(),
-      price: minVarPrice,
-      variants: cleanVariants.length ? cleanVariants : undefined,
-      description: draft.description.trim() || "Corte y grabado láser profesional PIXEL CNC.",
-      customQuote: draft.pricingMode === "quote",
-      specifications: specs.length ? specs : ["Corte láser de precisión", "Personalizable"],
-    });
+    onSave(
+      {
+        ...draft,
+        name: draft.name.trim(),
+        price: minVarPrice,
+        variants: cleanVariants.length ? cleanVariants : undefined,
+        description: draft.description.trim() || "Corte y grabado láser profesional PIXEL CNC.",
+        customQuote: draft.pricingMode === "quote",
+        specifications: specs.length ? specs : ["Corte láser de precisión", "Personalizable"],
+      },
+      isNew && notifyCustomers && draft.active !== false,
+    );
   };
 
   return (
@@ -1060,6 +1069,25 @@ function ProductEditorSheet({
                   />
                 </label>
               </section>
+
+              {isNew && (
+                <label className="cb-well flex cursor-pointer items-start gap-2.5 rounded-2xl p-3.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={notifyCustomers}
+                    onChange={(e) => setNotifyCustomers(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[var(--cb-primary)]"
+                  />
+                  <span>
+                    <b className="inline-flex items-center gap-1.5 text-[13px] font-bold">
+                      <BellRing size={14} className="text-[var(--cb-up)]" /> Notificar por Push a clientes al publicar
+                    </b>
+                    <small className="cb-faint mt-0.5 block text-[11.5px]">
+                      Envía una alerta automática a todos los clientes que activaron notificaciones al realizar un pedido.
+                    </small>
+                  </span>
+                </label>
+              )}
 
               {err && (
                 <p className="rounded-2xl bg-[var(--cb-down-soft)] px-3.5 py-2.5 text-xs font-semibold text-[var(--cb-down)]">

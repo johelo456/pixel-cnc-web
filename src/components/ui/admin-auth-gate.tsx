@@ -2,15 +2,19 @@
 
 import { useState, type FormEvent } from "react";
 import { motion } from "motion/react";
-import { ArrowLeft, Cloud, Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Cloud, Eye, EyeOff, Loader2, Lock, ShieldCheck } from "lucide-react";
 import type { AdminAuthConfig } from "@/lib/pixel-cnc-data";
-import { isSupabaseConfigured } from "@/lib/supabase-client";
+import {
+  ADMIN_SESSION_TTL_DAYS,
+  isSupabaseConfigured,
+  prepareAdminSessionPersistence,
+} from "@/lib/supabase-client";
 import { signInSupabaseAdmin } from "@/lib/supabase-api";
 
 interface AdminAuthGateProps {
   credentials: AdminAuthConfig;
   storeName: string;
-  onSuccess: (email?: string) => void;
+  onSuccess: (remember7Days: boolean, email?: string) => void;
 }
 
 export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGateProps) {
@@ -18,6 +22,7 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [showPass, setShowPass] = useState(false);
+  const [remember7Days, setRemember7Days] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -32,20 +37,26 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
 
     if (cloudMode) {
       setLoading(true);
+      prepareAdminSessionPersistence(remember7Days);
       const res = await signInSupabaseAdmin(user.trim(), pass);
       setLoading(false);
       if (res.ok) {
-        onSuccess(res.email);
+        onSuccess(remember7Days, res.email);
       } else {
         setError(res.error || "Correo o contraseña incorrectos.");
       }
       return;
     }
 
-    // Offline local fallback (only when Supabase env vars are absent)
+    // Offline local fallback (solo si no existe configuración de Supabase)
+    if (!credentials.password) {
+      setError("Configura Supabase Authentication para ingresar al panel.");
+      return;
+    }
     const u = user.trim().toLowerCase();
     if (u === credentials.username.trim().toLowerCase() && pass.trim() === credentials.password) {
-      onSuccess();
+      prepareAdminSessionPersistence(remember7Days);
+      onSuccess(remember7Days);
     } else {
       setError("Usuario o contraseña incorrectos. Verifica tus datos de acceso.");
     }
@@ -111,7 +122,7 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
                 type={cloudMode ? "email" : "text"}
                 autoComplete="off"
                 className="h-11 w-full rounded-2xl border border-black/15 bg-white px-4 text-sm font-medium outline-none transition focus:border-[#121212] focus:ring-2 focus:ring-black/10"
-                placeholder={cloudMode ? "correo@ejemplo.com" : "Ej: josue"}
+                placeholder={cloudMode ? "correo@ejemplo.com" : "Usuario"}
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
                 disabled={loading}
@@ -141,6 +152,21 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
               </div>
             </label>
 
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl bg-[#f5f5f3] p-3 text-xs font-medium text-[#3f3f3c] ring-1 ring-black/[0.05]">
+              <input
+                type="checkbox"
+                checked={remember7Days}
+                onChange={(e) => setRemember7Days(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#121212]"
+              />
+              <span>
+                <b className="block text-[#121212]">Recordar este dispositivo por {ADMIN_SESSION_TTL_DAYS} días</b>
+                <span className="text-[11px] text-[#636360]">
+                  Desmárcalo si estás en un PC prestado (se cerrará al salir). Al cumplirse {ADMIN_SESSION_TTL_DAYS} días vuelve a pedir clave automáticamente.
+                </span>
+              </span>
+            </label>
+
             {error && (
               <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">
                 {error}
@@ -157,24 +183,10 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
             </button>
           </form>
 
-          <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] leading-relaxed text-[#555552] ring-1 ring-black/[0.05]">
-            <ShieldCheck size={15} className="mt-0.5 flex-none text-emerald-700" />
-            <span>
-              <b>Sesión segura:</b> tu acceso nunca queda guardado en el PC ni en el navegador. Cada vez que recargues o vuelvas a entrar se pedirá la contraseña.
-            </span>
-          </div>
-
-          {!cloudMode && (
-            <div className="mt-3 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] text-[#555552] ring-1 ring-black/[0.05]">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#121212]">
-                <KeyRound size={13} className="text-[#F75A01]" /> Modo local (sin Supabase)
-              </span>
-              <p className="mt-1 leading-relaxed">
-                Usuario: <b className="text-[#121212]">{credentials.username}</b> · Clave:{" "}
-                <b className="text-[#121212]">{credentials.password}</b>
-              </p>
-            </div>
-          )}
+          <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-[11.5px] text-[#636360]">
+            <ShieldCheck size={13} className="text-emerald-700" />
+            Acceso protegido con caducidad automática de {ADMIN_SESSION_TTL_DAYS} días.
+          </p>
         </div>
       </motion.div>
     </div>

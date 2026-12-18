@@ -123,7 +123,12 @@ import { NewOrderSheet } from "@/components/ui/new-order-sheet";
 import { ProductsManager } from "@/components/ui/products-manager";
 import { AdminAuthGate } from "@/components/ui/admin-auth-gate";
 import { QuoteCalculatorView } from "@/components/ui/quote-calculator";
-import { clearPersistedAdminSessions, isSupabaseConfigured } from "@/lib/supabase-client";
+import {
+  clearPersistedAdminSessions,
+  getAdminSessionExpiryInfo,
+  isAdminSessionWithinWindow,
+  isSupabaseConfigured,
+} from "@/lib/supabase-client";
 import {
   DEFAULT_QUOTE_CONFIG,
   loadLocalQuoteConfig,
@@ -138,6 +143,7 @@ import {
   deleteOrderCloud,
   deleteProductCloud,
   fetchAdminDataFromCloud,
+  getSupabaseAdminSession,
   listAdminPushSubscriptionsCloud,
   loadQuoteConfigFromCloud,
   saveQuoteConfigToCloud,
@@ -159,6 +165,7 @@ import {
   isIosDevice,
   isStandalonePwa,
   notifyCustomerStatusPush,
+  notifyCustomersNewProductPush,
   playOrderChime,
   registerPixelServiceWorker,
   sendAdminTestPush,
@@ -1913,9 +1920,14 @@ function SettingsView({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPass, setSavingPass] = useState(false);
   const [iosNeedsHomeScreen, setIosNeedsHomeScreen] = useState(false);
+  const [sessionInfo, setSessionInfo] = useState<{ mode: "7days" | "tab" | "none"; remainingDays: number }>({
+    mode: "none",
+    remainingDays: 0,
+  });
 
   useEffect(() => {
     setIosNeedsHomeScreen(isIosDevice() && !isStandalonePwa());
+    setSessionInfo(getAdminSessionExpiryInfo());
   }, []);
 
   const deviceActive = pushPermission === "granted" && (Boolean(pushEndpoint) || !cloudMode);
@@ -2312,7 +2324,13 @@ function SettingsView({
             <h2 className="text-[17px] font-semibold">Seguridad de acceso (Login)</h2>
             <p className="cb-faint text-[13px]">
               {cloudMode
-                ? `Acceso protegido con Supabase Authentication (${adminEmail || "usuario verificado"}).`
+                ? `Acceso protegido con Supabase Authentication (${adminEmail || "usuario verificado"})${
+                    sessionInfo.mode === "7days"
+                      ? ` · Sesión activa en este equipo (vence en ${sessionInfo.remainingDays} día(s))`
+                      : sessionInfo.mode === "tab"
+                        ? " · Sesión temporal (se cierra al salir)"
+                        : ""
+                  }.`
                 : "Usuario y contraseña requeridos para entrar al panel administrativo."}
             </p>
           </div>
@@ -3446,9 +3464,9 @@ export default function CorbelDashboard({
     [toast],
   );
 
-  /* Seguridad estricta: limpiar cualquier sesión vieja y SIEMPRE pedir contraseña al entrar */
+  /* Sesión con caducidad estricta de 7 días (o solo pestaña si desmarcó recordar) */
   useEffect(() => {
-    clearPersistedAdminSessions();
+    let active = true;
     const saved = loadPixelStore();
     setOrders(saved.orders);
     setCustomers(saved.customers);
@@ -3460,20 +3478,36 @@ export default function CorbelDashboard({
     if (saved.theme) setTheme(saved.theme);
     if (saved.palette) setPalette(saved.palette);
 
-    // Nunca restaurar sesiones previas: cada visita o recarga a /admin exige contraseña
-    setAuthenticated(false);
-    setAdminEmail(undefined);
-    setHydrated(true);
+    // Si vencieron los 7 días o no hay ventana válida, exige login de inmediato
+    if (!isAdminSessionWithinWindow()) {
+      setAuthenticated(false);
+      setAdminEmail(undefined);
+      setHydrated(true);
+      return;
+    }
 
-    const onPageHide = () => {
-      clearPersistedAdminSessions();
-      if (isSupabaseConfigured()) {
-        void signOutSupabaseAdmin();
+    if (isSupabaseConfigured()) {
+      void getSupabaseAdminSession().then((sess) => {
+        if (!active) return;
+        if (!sess.authenticated) clearPersistedAdminSessions();
+        setAuthenticated(sess.authenticated);
+        setAdminEmail(sess.email);
+        setHydrated(true);
+      });
+    } else {
+      try {
+        const ok =
+          window.sessionStorage.getItem(AUTH_SESSION_KEY) === "1" ||
+          window.localStorage.getItem(AUTH_SESSION_KEY) === "1";
+        setAuthenticated(ok);
+      } catch {
+        setAuthenticated(false);
       }
-    };
-    window.addEventListener("pagehide", onPageHide);
+      setHydrated(true);
+    }
+
     return () => {
-      window.removeEventListener("pagehide", onPageHide);
+      active = false;
     };
   }, []);
 
@@ -3742,12 +3776,34 @@ export default function CorbelDashboard({
     }
   };
 
-  const handleSaveProduct = (prod: CatalogProduct) => {
+  const handleSaveProduct = (
+    prod: CatalogProduct,
+    options?: { isNew?: boolean; notifyCustomers?: boolean },
+  ) => {
     setProducts((ps) => {
       const exists = ps.some((x) => x.id === prod.id);
       return exists ? ps.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...ps];
     });
-    if (cloudConnectedRef.current) void upsertProductCloud(prod);
+    if (cloudConnectedRef.current) {
+      void upsertProductCloud(prod).then(async () => {
+        if (options?.isNew && options?.notifyCustomers && prod.active !== false) {
+          const res = await notifyCustomersNewProductPush({
+            id: prod.id,
+            name: prod.name,
+            category: prod.category,
+            price: prod.price,
+            pricingMode: prod.pricingMode,
+          });
+          if (res.sent > 0) {
+            toast(`"${prod.name}" publicado · Push enviado a ${res.sent} cliente(s)`);
+          } else {
+            toast(`"${prod.name}" publicado en tienda`);
+          }
+        }
+      });
+    } else if (options?.isNew && options?.notifyCustomers) {
+      toast(`"${prod.name}" añadido a la tienda`);
+    }
   };
 
   const handleDeleteProduct = (id: string) => {
@@ -3794,9 +3850,16 @@ export default function CorbelDashboard({
     }
   };
 
-  const handleLoginSuccess = (email?: string) => {
-    clearPersistedAdminSessions();
+  const handleLoginSuccess = (remember7Days: boolean, email?: string) => {
     if (email) setAdminEmail(email);
+    if (!isSupabaseConfigured()) {
+      try {
+        if (remember7Days) window.localStorage.setItem(AUTH_SESSION_KEY, "1");
+        else window.sessionStorage.setItem(AUTH_SESSION_KEY, "1");
+      } catch {
+        // ignore
+      }
+    }
     setAuthenticated(true);
   };
 

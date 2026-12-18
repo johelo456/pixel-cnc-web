@@ -36,6 +36,7 @@ import {
   isPushManagerSupported,
   subscribeCustomerOrderPush,
   triggerOrderPushNotification,
+  trySilentCustomerPushRefresh,
 } from "@/lib/push-notifications";
 import DepotOrderButton from "@/components/ui/depot-order-button";
 
@@ -209,6 +210,10 @@ export function CartCheckoutSheet({
       }
       if (syncedToCloud) {
         void triggerOrderPushNotification(finalId);
+        // Si el cliente ya había dado permiso antes, renovar suscripción sin molestarle
+        void trySilentCustomerPushRefresh(finalId).then((refreshed) => {
+          if (refreshed) setCustomerPushState("subscribed");
+        });
       }
     });
   };
@@ -342,7 +347,7 @@ export function CartCheckoutSheet({
                     customerPushState === "subscribed" ? (
                       <div className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-50 px-3.5 py-2.5 text-center text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">
                         <BellRing size={15} className="flex-none" />
-                        ¡Aviso activado! Te notificaremos aquí cuando tu pedido cambie de estado.
+                        ¡Avisos activados! Te notificaremos sobre tu pedido y nuevos productos.
                       </div>
                     ) : (
                       <div className="grid gap-1">
@@ -365,8 +370,8 @@ export function CartCheckoutSheet({
                         >
                           <Bell size={15} />
                           {customerPushState === "loading"
-                            ? "Activando aviso..."
-                            : "Avisarme por notificación cuando esté listo"}
+                            ? "Activando avisos..."
+                            : "Activar avisos de mi pedido y nuevos productos"}
                         </button>
                         {customerPushState === "error" && customerPushMsg && (
                           <p className="text-center text-[11px] font-medium text-[#63676c]">{customerPushMsg}</p>

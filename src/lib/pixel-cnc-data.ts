@@ -136,8 +136,8 @@ export interface AdminAuthConfig {
 }
 
 export const DEFAULT_ADMIN_AUTH: AdminAuthConfig = {
-  username: "josue",
-  password: "pixel2026",
+  username: "admin",
+  password: "",
 };
 
 /* ── Formatters (COP) ───────────────────────────────────────────────────── */

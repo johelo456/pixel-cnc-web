@@ -530,6 +530,53 @@ export async function notifyCustomerStatusPush(
   }
 }
 
+export async function notifyCustomersNewProductPush(product: {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  pricingMode: string;
+}): Promise<{ ok: boolean; sent: number; totalSubscriptions: number }> {
+  const token = await getSupabaseAccessToken();
+  if (!token) return { ok: false, sent: 0, totalSubscriptions: 0 };
+  try {
+    const res = await fetch("/api/push/notify-new-product", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        productId: product.id,
+        name: product.name,
+        category: product.category,
+        price: product.price,
+        pricingMode: product.pricingMode,
+      }),
+    });
+    if (!res.ok) return { ok: false, sent: 0, totalSubscriptions: 0 };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      sent?: number;
+      totalSubscriptions?: number;
+    };
+    return {
+      ok: Boolean(data.ok),
+      sent: Number(data.sent ?? 0),
+      totalSubscriptions: Number(data.totalSubscriptions ?? 0),
+    };
+  } catch {
+    return { ok: false, sent: 0, totalSubscriptions: 0 };
+  }
+}
+
+export async function trySilentCustomerPushRefresh(orderId: string): Promise<boolean> {
+  if (!orderId || !isPushManagerSupported()) return false;
+  if (Notification.permission !== "granted") return false;
+  const res = await subscribeCustomerOrderPush(orderId);
+  return res.ok;
+}
+
 export async function subscribeCustomerOrderPush(orderId: string): Promise<{
   ok: boolean;
   error?: string;

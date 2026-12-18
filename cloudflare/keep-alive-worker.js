@@ -12,6 +12,11 @@ import { buildPushPayload } from "@block65/webcrypto-web-push";
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 };
 
 function jsonResponse(data, status = 200) {
@@ -19,6 +24,18 @@ function jsonResponse(data, status = 200) {
     status,
     headers: JSON_HEADERS,
   });
+}
+
+function isSameOriginAllowed(request, url) {
+  const origin = request.headers.get("origin");
+  if (origin && origin !== url.origin) {
+    return false;
+  }
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (secFetchSite && secFetchSite === "cross-site") {
+    return false;
+  }
+  return true;
 }
 
 function formatCop(amount) {
@@ -431,6 +448,87 @@ async function handleNotifyStatus(request, env) {
   return jsonResponse({ ok: true, ...result }, 200);
 }
 
+async function handleNotifyNewProduct(request, env) {
+  const adminUser = await verifyAdminJwt(request, env);
+  if (!adminUser) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  }
+
+  const missingSecrets = getMissingSecrets(env);
+  if (missingSecrets.length > 0) {
+    return jsonResponse(
+      { ok: false, skipped: "not_configured", missingSecrets },
+      200,
+    );
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+  }
+
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 80) : "";
+  const category = typeof body?.category === "string" ? body.category.trim().slice(0, 40) : "";
+  const productId = typeof body?.productId === "string" ? body.productId.trim().slice(0, 40) : "new";
+  const price = Math.max(0, Number(body?.price) || 0);
+  const pricingMode = typeof body?.pricingMode === "string" ? body.pricingMode : "fixed";
+
+  if (!name) {
+    return jsonResponse({ ok: false, error: "missing_product_name" }, 400);
+  }
+
+  const { url: supabaseUrl, secretKey } = getSupabaseConfig(env);
+  const subsRes = await fetch(
+    `${supabaseUrl}/rest/v1/push_subscriptions?role=eq.customer&select=endpoint,p256dh,auth`,
+    {
+      method: "GET",
+      headers: supabaseSecretHeaders(secretKey),
+    },
+  );
+
+  if (!subsRes.ok) {
+    await subsRes.text();
+    return jsonResponse({ ok: false, error: "subscriptions_lookup_failed" }, 502);
+  }
+
+  const subscriptions = await subsRes.json();
+  if (!Array.isArray(subscriptions) || subscriptions.length === 0) {
+    return jsonResponse({ ok: true, sent: 0, totalSubscriptions: 0 }, 200);
+  }
+
+  const priceCopy =
+    pricingMode === "quote" || price <= 0 ? "Disponible por cotización" : `Desde ${formatCop(price)} COP`;
+
+  const payloadData = {
+    title: "¡Nuevo producto en PIXEL CNC!",
+    body: `${name}${category ? ` (${category})` : ""} · ${priceCopy}. Toca para verlo en la tienda.`,
+    url: "/",
+    orderId: null,
+    tag: `new-product-${productId}`,
+    requireInteraction: false,
+  };
+
+  const result = await dispatchWebPushBatch(subscriptions, payloadData, env, {
+    ttl: 86400,
+    urgency: "normal",
+  });
+
+  console.log(
+    JSON.stringify({
+      event: "push_new_product_dispatched",
+      by: adminUser.email || adminUser.id,
+      productId,
+      sent: result.sent,
+      failed: result.failed,
+      removed: result.removed,
+    }),
+  );
+
+  return jsonResponse({ ok: true, ...result }, 200);
+}
+
 async function handleTestPush(request, env) {
   const adminUser = await verifyAdminJwt(request, env);
   if (!adminUser) {
@@ -513,8 +611,11 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/api/push/")) {
+      if (!isSameOriginAllowed(request, url)) {
+        return jsonResponse({ ok: false, error: "forbidden_origin" }, 403);
+      }
       if (request.method === "OPTIONS") {
-        return new Response(null, { status: 204 });
+        return new Response(null, { status: 204, headers: JSON_HEADERS });
       }
       if (url.pathname === "/api/push/config" && request.method === "GET") {
         return handlePushConfig(env);
@@ -524,6 +625,9 @@ export default {
       }
       if (url.pathname === "/api/push/notify-status" && request.method === "POST") {
         return handleNotifyStatus(request, env);
+      }
+      if (url.pathname === "/api/push/notify-new-product" && request.method === "POST") {
+        return handleNotifyNewProduct(request, env);
       }
       if (url.pathname === "/api/push/test" && request.method === "POST") {
         return handleTestPush(request, env);
