@@ -57,6 +57,7 @@ function supabaseSecretHeaders(secretKey, extra = {}) {
     apikey: secretKey,
     Authorization: `Bearer ${secretKey}`,
     Accept: "application/json",
+    "User-Agent": "PixelCNC-Worker/1.0",
     ...extra,
   };
 }

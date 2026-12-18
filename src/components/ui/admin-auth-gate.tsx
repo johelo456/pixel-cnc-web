@@ -10,7 +10,7 @@ import { signInSupabaseAdmin } from "@/lib/supabase-api";
 interface AdminAuthGateProps {
   credentials: AdminAuthConfig;
   storeName: string;
-  onSuccess: (remember: boolean, email?: string) => void;
+  onSuccess: (email?: string) => void;
 }
 
 export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGateProps) {
@@ -18,7 +18,6 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [showPass, setShowPass] = useState(false);
-  const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -36,7 +35,7 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
       const res = await signInSupabaseAdmin(user.trim(), pass);
       setLoading(false);
       if (res.ok) {
-        onSuccess(true, res.email);
+        onSuccess(res.email);
       } else {
         setError(res.error || "Correo o contraseña incorrectos.");
       }
@@ -46,7 +45,7 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
     // Offline local fallback (only when Supabase env vars are absent)
     const u = user.trim().toLowerCase();
     if (u === credentials.username.trim().toLowerCase() && pass.trim() === credentials.password) {
-      onSuccess(remember);
+      onSuccess();
     } else {
       setError("Usuario o contraseña incorrectos. Verifica tus datos de acceso.");
     }
@@ -103,14 +102,14 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-5 grid gap-4">
+          <form onSubmit={handleSubmit} autoComplete="off" className="mt-5 grid gap-4">
             <label className="grid gap-1.5">
               <span className="text-xs font-semibold text-[#4f4f4c]">
                 {cloudMode ? "Correo del administrador" : "Usuario del administrador"}
               </span>
               <input
                 type={cloudMode ? "email" : "text"}
-                autoComplete={cloudMode ? "email" : "username"}
+                autoComplete="off"
                 className="h-11 w-full rounded-2xl border border-black/15 bg-white px-4 text-sm font-medium outline-none transition focus:border-[#121212] focus:ring-2 focus:ring-black/10"
                 placeholder={cloudMode ? "correo@ejemplo.com" : "Ej: josue"}
                 value={user}
@@ -124,7 +123,7 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
               <div className="relative">
                 <input
                   type={showPass ? "text" : "password"}
-                  autoComplete="current-password"
+                  autoComplete="new-password"
                   className="h-11 w-full rounded-2xl border border-black/15 bg-white pl-4 pr-11 text-sm font-medium outline-none transition focus:border-[#121212] focus:ring-2 focus:ring-black/10"
                   placeholder="••••••••"
                   value={pass}
@@ -142,18 +141,6 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
               </div>
             </label>
 
-            {!cloudMode && (
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#4f4f4c]">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => setRemember(e.target.checked)}
-                  className="h-4 w-4 accent-[#121212]"
-                />
-                Mantener sesión abierta en este dispositivo
-              </label>
-            )}
-
             {error && (
               <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">
                 {error}
@@ -170,28 +157,18 @@ export function AdminAuthGate({ credentials, storeName, onSuccess }: AdminAuthGa
             </button>
           </form>
 
-          {cloudMode ? (
-            <p className="mt-4 text-center text-[11.5px] text-[#636360]">
-              Inicia sesión con el usuario administrador creado en <b>Supabase Authentication</b>.
-            </p>
-          ) : (
-            <div className="mt-5 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] text-[#555552] ring-1 ring-black/[0.05]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#121212]">
-                  <KeyRound size={13} className="text-[#F75A01]" /> Modo local (sin Supabase)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUser(credentials.username);
-                    setPass(credentials.password);
-                    setError("");
-                  }}
-                  className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#121212] shadow-sm ring-1 ring-black/10 hover:bg-black hover:text-white transition cursor-pointer"
-                >
-                  Autocompletar
-                </button>
-              </div>
+          <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] leading-relaxed text-[#555552] ring-1 ring-black/[0.05]">
+            <ShieldCheck size={15} className="mt-0.5 flex-none text-emerald-700" />
+            <span>
+              <b>Sesión segura:</b> tu acceso nunca queda guardado en el PC ni en el navegador. Cada vez que recargues o vuelvas a entrar se pedirá la contraseña.
+            </span>
+          </div>
+
+          {!cloudMode && (
+            <div className="mt-3 rounded-2xl bg-[#f5f5f3] p-3 text-[11.5px] text-[#555552] ring-1 ring-black/[0.05]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#121212]">
+                <KeyRound size={13} className="text-[#F75A01]" /> Modo local (sin Supabase)
+              </span>
               <p className="mt-1 leading-relaxed">
                 Usuario: <b className="text-[#121212]">{credentials.username}</b> · Clave:{" "}
                 <b className="text-[#121212]">{credentials.password}</b>

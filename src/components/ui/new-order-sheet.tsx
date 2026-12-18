@@ -16,6 +16,7 @@ import {
   type OrderLine,
   type ProductCategory,
 } from "@/lib/pixel-cnc-data";
+import type { PrefillQuoteLine } from "@/lib/quote-calculator";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -25,6 +26,7 @@ interface NewOrderSheetProps {
   products: CatalogProduct[];
   customers: CustomerProfile[];
   prefillCustomer?: CustomerProfile | null;
+  prefillQuote?: PrefillQuoteLine | null;
   nextOrderNumber: number;
   defaultCarrier: string;
   onCreate: (order: Order, newCustomer?: CustomerProfile) => void;
@@ -46,6 +48,7 @@ export function NewOrderSheet({
   products,
   customers,
   prefillCustomer,
+  prefillQuote,
   nextOrderNumber,
   defaultCarrier,
   onCreate,
@@ -107,24 +110,38 @@ export function NewOrderSheet({
     setPaymentPaid(true);
     setFragile(true);
     setNotes("");
-    const first = products[0];
-    const firstVar = first?.variants?.[0];
-    setLines(
-      first
-        ? [
-            {
-              productId: firstVar ? `${first.id}::${firstVar.id}` : first.id,
-              customName: firstVar ? `${first.name} — ${firstVar.label}` : first.name,
-              category: first.category,
-              qty: 1,
-              unitPrice: unitPriceFor(first, 1, firstVar),
-              customNote: "",
-              hue: first.hue,
-            },
-          ]
-        : [],
-    );
-  }, [open, prefillCustomer, defaultCarrier, products]);
+    if (prefillQuote) {
+      setLines([
+        {
+          productId: "",
+          customName: prefillQuote.name,
+          category: prefillQuote.category || "Letreros",
+          qty: Math.max(1, prefillQuote.qty),
+          unitPrice: Math.max(0, prefillQuote.unitPrice),
+          customNote: prefillQuote.customNote,
+          hue: 28,
+        },
+      ]);
+    } else {
+      const first = products[0];
+      const firstVar = first?.variants?.[0];
+      setLines(
+        first
+          ? [
+              {
+                productId: firstVar ? `${first.id}::${firstVar.id}` : first.id,
+                customName: firstVar ? `${first.name} — ${firstVar.label}` : first.name,
+                category: first.category,
+                qty: 1,
+                unitPrice: unitPriceFor(first, 1, firstVar),
+                customNote: "",
+                hue: first.hue,
+              },
+            ]
+          : [],
+      );
+    }
+  }, [open, prefillCustomer, prefillQuote, defaultCarrier, products]);
 
   const pickExistingCustomer = (id: string) => {
     setCustomerId(id);

@@ -382,3 +382,18 @@ end;
 $$;
 
 grant execute on function public.register_customer_push(text, text, text, text, text, text) to anon, authenticated;
+
+-- ============================================================================
+-- CONSTANTES PRIVADAS DEL COTIZADOR LÁSER (SOLO ADMIN AUTENTICADO)
+-- ============================================================================
+create table if not exists public.admin_quote_config (
+  id text primary key default 'default',
+  config jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.admin_quote_config enable row level security;
+
+drop policy if exists "admin_quote_config_admin_all" on public.admin_quote_config;
+create policy "admin_quote_config_admin_all" on public.admin_quote_config
+  for all to authenticated using (true) with check (true);

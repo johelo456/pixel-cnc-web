@@ -28,6 +28,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  Calculator,
   Check,
   Clock,
   Cloud,
@@ -121,7 +122,15 @@ import { ShippingLabelModal } from "@/components/ui/shipping-label-modal";
 import { NewOrderSheet } from "@/components/ui/new-order-sheet";
 import { ProductsManager } from "@/components/ui/products-manager";
 import { AdminAuthGate } from "@/components/ui/admin-auth-gate";
-import { isSupabaseConfigured } from "@/lib/supabase-client";
+import { QuoteCalculatorView } from "@/components/ui/quote-calculator";
+import { clearPersistedAdminSessions, isSupabaseConfigured } from "@/lib/supabase-client";
+import {
+  DEFAULT_QUOTE_CONFIG,
+  loadLocalQuoteConfig,
+  saveLocalQuoteConfig,
+  type PrefillQuoteLine,
+  type QuoteCalculatorConfig,
+} from "@/lib/quote-calculator";
 import {
   addCategoryCloud,
   deleteAdminPushSubscriptionCloud,
@@ -129,8 +138,9 @@ import {
   deleteOrderCloud,
   deleteProductCloud,
   fetchAdminDataFromCloud,
-  getSupabaseAdminSession,
   listAdminPushSubscriptionsCloud,
+  loadQuoteConfigFromCloud,
+  saveQuoteConfigToCloud,
   saveStoreSettingsCloud,
   seedDemoOrdersToCloud,
   signOutSupabaseAdmin,
@@ -187,12 +197,13 @@ const SCOPES: { id: Scope; label: string }[] = [
   { id: "manual", label: "Manual / Taller" },
 ];
 
-type View = "dashboard" | "orders" | "products" | "customers" | "settings";
+type View = "dashboard" | "orders" | "products" | "quote" | "customers" | "settings";
 
 const NAV_PAGES: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Resumen", icon: LayoutGrid },
   { id: "orders", label: "Pedidos", icon: ShoppingCart },
   { id: "products", label: "Productos", icon: Tag },
+  { id: "quote", label: "Cotizador", icon: Calculator },
   { id: "customers", label: "Clientes", icon: Users },
   { id: "settings", label: "Ajustes", icon: Settings },
 ];
@@ -201,6 +212,7 @@ const TITLES: Record<View, string> = {
   dashboard: "Análisis de pedidos",
   orders: "Órdenes y envíos",
   products: "Catálogo y promociones",
+  quote: "Cotizador láser",
   customers: "Directorio de clientes",
   settings: "Configuración del taller",
 };
@@ -3350,6 +3362,9 @@ export default function CorbelDashboard({
   const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [prefillCust, setPrefillCust] = useState<CustomerProfile | null>(null);
+  const [prefillQuote, setPrefillQuote] = useState<PrefillQuoteLine | null>(null);
+  const [quoteConfig, setQuoteConfig] = useState<QuoteCalculatorConfig>(DEFAULT_QUOTE_CONFIG);
+  const quoteSaveTimerRef = useRef<number | null>(null);
   const [editCust, setEditCust] = useState<{ data: CustomerProfile; isNew: boolean } | null>(null);
   const [bell, setBell] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
@@ -3431,9 +3446,9 @@ export default function CorbelDashboard({
     [toast],
   );
 
-  /* Hydrate local cache & check real Supabase Auth session (or local fallback) */
+  /* Seguridad estricta: limpiar cualquier sesión vieja y SIEMPRE pedir contraseña al entrar */
   useEffect(() => {
-    let active = true;
+    clearPersistedAdminSessions();
     const saved = loadPixelStore();
     setOrders(saved.orders);
     setCustomers(saved.customers);
@@ -3441,30 +3456,24 @@ export default function CorbelDashboard({
     setProducts(saved.products);
     setCategories(saved.categories);
     setAdminAuth(saved.adminAuth);
+    setQuoteConfig(loadLocalQuoteConfig());
     if (saved.theme) setTheme(saved.theme);
     if (saved.palette) setPalette(saved.palette);
 
-    if (isSupabaseConfigured()) {
-      void getSupabaseAdminSession().then((sess) => {
-        if (!active) return;
-        setAuthenticated(sess.authenticated);
-        setAdminEmail(sess.email);
-        setHydrated(true);
-      });
-    } else {
-      try {
-        const ok =
-          window.sessionStorage.getItem(AUTH_SESSION_KEY) === "1" ||
-          window.localStorage.getItem(AUTH_SESSION_KEY) === "1";
-        setAuthenticated(ok);
-      } catch {
-        // ignore storage errors
-      }
-      setHydrated(true);
-    }
+    // Nunca restaurar sesiones previas: cada visita o recarga a /admin exige contraseña
+    setAuthenticated(false);
+    setAdminEmail(undefined);
+    setHydrated(true);
 
+    const onPageHide = () => {
+      clearPersistedAdminSessions();
+      if (isSupabaseConfigured()) {
+        void signOutSupabaseAdmin();
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
     return () => {
-      active = false;
+      window.removeEventListener("pagehide", onPageHide);
     };
   }, []);
 
@@ -3508,6 +3517,12 @@ export default function CorbelDashboard({
     let unsubscribe = () => {};
     if (isSupabaseConfigured()) {
       void loadFromCloud(false);
+      void loadQuoteConfigFromCloud().then((remoteCfg) => {
+        if (remoteCfg) {
+          setQuoteConfig(remoteCfg);
+          saveLocalQuoteConfig(remoteCfg);
+        }
+      });
       unsubscribe = subscribeToCloudOrders((info) => {
         void loadFromCloud(false);
         if (
@@ -3768,16 +3783,20 @@ export default function CorbelDashboard({
     if (cloudConnectedRef.current) void deleteCategoryCloud(name);
   };
 
-  const handleLoginSuccess = (remember: boolean, email?: string) => {
-    if (email) setAdminEmail(email);
-    if (!isSupabaseConfigured()) {
-      try {
-        window.sessionStorage.setItem(AUTH_SESSION_KEY, "1");
-        if (remember) window.localStorage.setItem(AUTH_SESSION_KEY, "1");
-      } catch {
-        // ignore
-      }
+  const handleQuoteConfigChange = (next: QuoteCalculatorConfig) => {
+    setQuoteConfig(next);
+    saveLocalQuoteConfig(next);
+    if (cloudConnectedRef.current) {
+      if (quoteSaveTimerRef.current) window.clearTimeout(quoteSaveTimerRef.current);
+      quoteSaveTimerRef.current = window.setTimeout(() => {
+        void saveQuoteConfigToCloud(next);
+      }, 600);
     }
+  };
+
+  const handleLoginSuccess = (email?: string) => {
+    clearPersistedAdminSessions();
+    if (email) setAdminEmail(email);
     setAuthenticated(true);
   };
 
@@ -3785,6 +3804,7 @@ export default function CorbelDashboard({
     if (isSupabaseConfigured()) {
       void signOutSupabaseAdmin();
     }
+    clearPersistedAdminSessions();
     try {
       window.sessionStorage.removeItem(AUTH_SESSION_KEY);
       window.localStorage.removeItem(AUTH_SESSION_KEY);
@@ -3889,10 +3909,10 @@ export default function CorbelDashboard({
 
         <div className="relative mx-auto flex w-full max-w-[100rem] flex-col lg:h-full">
           {/* Floating Left Dock (Desktop) / Bottom Bar (Mobile) */}
-          <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
+          <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center px-2 lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center lg:px-0">
             <motion.nav
               aria-label="Navegación principal"
-              className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-14px_rgba(10,20,30,.55),inset_0_0_0_1px_rgba(255,255,255,.12)] backdrop-blur-xl lg:flex-col lg:p-2"
+              className="relative flex max-w-full gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-14px_rgba(10,20,30,.55),inset_0_0_0_1px_rgba(255,255,255,.12)] backdrop-blur-xl max-sm:gap-0.5 max-sm:p-1 max-sm:[&_.cb-dock-btn]:h-8 max-sm:[&_.cb-dock-btn]:w-8 lg:flex-col lg:p-2"
               initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.6, ease: EXPO }}
@@ -3921,6 +3941,7 @@ export default function CorbelDashboard({
                 aria-label="Nuevo pedido"
                 onClick={() => {
                   setPrefillCust(null);
+                  setPrefillQuote(null);
                   setNewOrderOpen(true);
                 }}
                 className="cb-dock-btn"
@@ -4058,6 +4079,7 @@ export default function CorbelDashboard({
                   { id: "dashboard", label: "Resumen" },
                   { id: "orders", label: "Pedidos", count: openOrdersCount },
                   { id: "products", label: "Productos", count: products.length },
+                  { id: "quote", label: "Cotizador" },
                   { id: "customers", label: "Clientes", count: customers.length },
                   { id: "settings", label: "Ajustes" },
                 ]}
@@ -4152,6 +4174,7 @@ export default function CorbelDashboard({
                     onGo={go}
                     onNewOrder={() => {
                       setPrefillCust(null);
+                      setPrefillQuote(null);
                       setNewOrderOpen(true);
                     }}
                     toast={toast}
@@ -4172,6 +4195,7 @@ export default function CorbelDashboard({
                     onAskDelete={setConfirmDeleteOrder}
                     onNewOrder={() => {
                       setPrefillCust(null);
+                      setPrefillQuote(null);
                       setNewOrderOpen(true);
                     }}
                   />
@@ -4185,6 +4209,19 @@ export default function CorbelDashboard({
                     onToggleActive={handleToggleProductActive}
                     onAddCategory={handleAddCategory}
                     onRemoveCategory={handleRemoveCategory}
+                    toast={toast}
+                  />
+                )}
+                {view === "quote" && (
+                  <QuoteCalculatorView
+                    config={quoteConfig}
+                    storeName={sender.storeName}
+                    onChangeConfig={handleQuoteConfigChange}
+                    onCreateOrderFromQuote={(quoteLine) => {
+                      setPrefillCust(null);
+                      setPrefillQuote(quoteLine);
+                      setNewOrderOpen(true);
+                    }}
                     toast={toast}
                   />
                 )}
@@ -4212,6 +4249,7 @@ export default function CorbelDashboard({
                     }
                     onNewOrderFor={(c) => {
                       setPrefillCust(c);
+                      setPrefillQuote(null);
                       setNewOrderOpen(true);
                     }}
                   />
@@ -4349,6 +4387,7 @@ export default function CorbelDashboard({
           onNewOrder={(c) => {
             setEditCust(null);
             setPrefillCust(c);
+            setPrefillQuote(null);
             setNewOrderOpen(true);
           }}
           onOpenLabel={(id) => {
@@ -4359,10 +4398,14 @@ export default function CorbelDashboard({
 
         <NewOrderSheet
           open={newOrderOpen}
-          onClose={() => setNewOrderOpen(false)}
+          onClose={() => {
+            setNewOrderOpen(false);
+            setPrefillQuote(null);
+          }}
           products={products}
           customers={customers}
           prefillCustomer={prefillCust}
+          prefillQuote={prefillQuote}
           nextOrderNumber={nextOrderNumber}
           defaultCarrier={sender.defaultCarrier}
           onCreate={handleCreateOrder}

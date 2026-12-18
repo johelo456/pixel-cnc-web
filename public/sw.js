@@ -21,10 +21,10 @@ async function setBadgeSafe(count) {
 
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "PIXEL CNC — Nuevo pedido",
-    body: "Entró un nuevo pedido al taller.",
-    url: "/admin/",
-    tag: "pixel-cnc-order",
+    title: "PIXEL CNC — Notificación",
+    body: "Tienes una actualización de PIXEL CNC.",
+    url: "/",
+    tag: "pixel-cnc-alert",
     orderId: null,
     badgeCount: null,
     requireInteraction: true,
@@ -54,7 +54,7 @@ self.addEventListener("push", (event) => {
     vibrate: [180, 70, 180],
     timestamp: Date.now(),
     data: {
-      url: payload.url || "/admin/",
+      url: payload.url || "/",
       orderId: payload.orderId || null,
     },
   };
@@ -85,7 +85,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const targetPath = data.url || "/admin/";
+  const targetPath = data.url || "/";
   const targetUrl = new URL(targetPath, self.location.origin).href;
 
   event.waitUntil(
@@ -132,7 +132,7 @@ self.addEventListener("message", (event) => {
         requireInteraction: Boolean(p.requireInteraction),
         vibrate: [150, 60, 150],
         data: {
-          url: p.url || "/admin/",
+          url: p.url || "/",
           orderId: p.orderId || null,
         },
       }),

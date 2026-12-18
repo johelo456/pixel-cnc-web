@@ -1,12 +1,12 @@
 {
-  "name": "PIXEL CNC — Taller y Catálogo",
+  "name": "PIXEL CNC — Tienda de Corte y Grabado Láser",
   "short_name": "PIXEL CNC",
-  "description": "Catálogo de corte y grabado láser y panel de gestión de pedidos PIXEL CNC.",
-  "start_url": "/admin/",
+  "description": "Catálogo de regalos personalizados, rosas en madera, llaveros grabados, letreros y corte láser PIXEL CNC.",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "any",
-  "background_color": "#121212",
+  "orientation": "portrait-primary",
+  "background_color": "#ffffff",
   "theme_color": "#F75A01",
   "lang": "es-CO",
   "icons": [

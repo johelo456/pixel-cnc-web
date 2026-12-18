@@ -13,6 +13,7 @@ import {
 } from "@/lib/pixel-cnc-data";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase-client";
 import { appendWebOrderToStore, compressImageFile } from "@/lib/store-sync";
+import type { QuoteCalculatorConfig } from "@/lib/quote-calculator";
 
 /* ── Row <-> Domain Mappers ────────────────────────────────────────────── */
 type DbRow = Record<string, unknown>;
@@ -591,6 +592,32 @@ export async function registerCustomerPushCloud(params: {
     p_user_agent: params.userAgent.slice(0, 200),
   });
   return !error && Boolean(data);
+}
+
+/* ── Private Admin Quote Calculator Config (Owner-Only RLS) ───────────── */
+export async function loadQuoteConfigFromCloud(): Promise<QuoteCalculatorConfig | null> {
+  const sb = getSupabaseClient();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("admin_quote_config")
+    .select("config")
+    .eq("id", "default")
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const cfg = (data as DbRow).config as Partial<QuoteCalculatorConfig> | undefined;
+  if (!cfg || !Array.isArray(cfg.materials) || cfg.materials.length === 0) return null;
+  return cfg as QuoteCalculatorConfig;
+}
+
+export async function saveQuoteConfigToCloud(config: QuoteCalculatorConfig): Promise<boolean> {
+  const sb = getSupabaseClient();
+  if (!sb) return false;
+  const { error } = await sb.from("admin_quote_config").upsert(
+    { id: "default", config, updated_at: new Date().toISOString() },
+    { onConflict: "id" },
+  );
+  return !error;
 }
 
 export interface CloudOrderRealtimeEvent {
