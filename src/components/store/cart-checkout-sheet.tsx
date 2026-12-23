@@ -179,6 +179,7 @@ export function CartCheckoutSheet({
       paymentPaid: false,
       status: "pendiente",
       placed: 0,
+      createdAt: new Date().toISOString(),
       shippingCost: estimatedShipping,
       lines,
       shipping: {

@@ -99,6 +99,7 @@ export interface Order {
   paymentPaid: boolean;
   status: OrderStatus;
   placed: number; // minutes ago
+  createdAt?: string; // ISO timestamp real del pedido
   shippingCost: number;
   lines: OrderLine[];
   shipping: ShippingInfo;
@@ -1162,8 +1163,8 @@ export const MONTHLY_BASE_K: Record<OrderChannel, Record<"cur" | "prev", number[
 };
 
 export const DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
-export const DAYPARTS = ["8 AM – 11 AM", "11 AM – 2 PM", "2 PM – 5 PM", "5 PM – 8 PM"];
-export const DAYPART_SHORT = ["8–11a", "11–2p", "2–5p", "5–8p"];
+export const DAYPARTS = ["12 AM – 8 AM", "8 AM – 12 PM", "12 PM – 6 PM", "6 PM – 12 AM"];
+export const DAYPART_SHORT = ["0–8h", "8–12h", "12–6p", "6p–12a"];
 
 export const ORDER_HEAT: Record<OrderChannel, number[][]> = {
   web: [

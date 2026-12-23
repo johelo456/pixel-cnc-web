@@ -136,6 +136,7 @@ function rowToOrder(r: DbRow): Order {
     paymentPaid: Boolean(r.payment_paid),
     status: (r.status as Order["status"]) || "pendiente",
     placed: minutesSince(r.created_at),
+    createdAt: typeof r.created_at === "string" && r.created_at ? r.created_at : undefined,
     shippingCost: Number(r.shipping_cost ?? 0),
     lines: Array.isArray(r.lines) ? (r.lines as Order["lines"]) : [],
     shipping: (r.shipping as Order["shipping"]) || {

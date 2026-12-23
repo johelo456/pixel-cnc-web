@@ -30,6 +30,7 @@ import {
   type ProductVariant,
 } from "@/lib/pixel-cnc-data";
 import { uploadProductImageSmart } from "@/lib/supabase-api";
+import type { PrefillProductFromQuote } from "@/lib/quote-calculator";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -75,6 +76,8 @@ const PRICING_MODE_META: Record<PricingMode, { label: string; desc: string }> = 
 interface ProductsManagerProps {
   products: CatalogProduct[];
   categories: string[];
+  prefillProduct?: PrefillProductFromQuote | null;
+  onClearPrefillProduct?: () => void;
   onSaveProduct: (product: CatalogProduct, options?: { isNew?: boolean; notifyCustomers?: boolean }) => void;
   onDeleteProduct: (id: string) => void;
   onToggleActive: (id: string) => void;
@@ -117,6 +120,8 @@ function emptyProduct(defaultCat: string): CatalogProduct {
 export function ProductsManager({
   products,
   categories,
+  prefillProduct,
+  onClearPrefillProduct,
   onSaveProduct,
   onDeleteProduct,
   onToggleActive,
@@ -130,6 +135,40 @@ export function ProductsManager({
   const [newCatName, setNewCatName] = useState("");
   const [showNewCat, setShowNewCat] = useState(false);
   const [editing, setEditing] = useState<{ data: CatalogProduct; isNew: boolean } | null>(null);
+
+  /* Si viene una pieza desde el Cotizador Láser, abrir el editor precargado para subir foto y publicar */
+  useEffect(() => {
+    if (!prefillProduct) return;
+    const matchedCat =
+      categories.find((c) => c.toLowerCase() === prefillProduct.category.toLowerCase()) ||
+      categories[0] ||
+      prefillProduct.category ||
+      "Letreros";
+    const base = emptyProduct(matchedCat);
+    const wholesaleSuggested =
+      prefillProduct.price >= 2000
+        ? Math.max(500, Math.floor((prefillProduct.price * 0.85) / 500) * 500)
+        : undefined;
+    setEditing({
+      isNew: true,
+      data: {
+        ...base,
+        name: prefillProduct.name,
+        category: matchedCat,
+        price: prefillProduct.price,
+        pricingMode: wholesaleSuggested ? "wholesale" : "fixed",
+        wholesalePrice: wholesaleSuggested,
+        minWholesale: wholesaleSuggested ? 6 : undefined,
+        dimensions: prefillProduct.dimensions,
+        material: prefillProduct.material,
+        description: prefillProduct.description,
+        specifications: prefillProduct.specifications,
+        image: "/images/logo_pixel_cnc_hd.png",
+        soldCount: 0,
+      },
+    });
+    onClearPrefillProduct?.();
+  }, [prefillProduct, categories, onClearPrefillProduct]);
 
   const filtered = products.filter(
     (p) =>

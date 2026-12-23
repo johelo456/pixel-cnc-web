@@ -308,6 +308,7 @@ export function NewOrderSheet({
       paymentPaid,
       status: "pendiente",
       placed: 0,
+      createdAt: new Date().toISOString(),
       shippingCost: deliveryType === "envio" ? shippingCost : 0,
       lines: orderLines,
       shipping: {

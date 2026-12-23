@@ -69,7 +69,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  ACTIVE_MONTH_IDX,
   CARRIERS,
   CATALOG_PRODUCTS,
   DAYPARTS,
@@ -79,12 +78,8 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_SENDER,
   FLOW,
-  MONTHLY_BASE_K,
   MONTHS,
-  ORDER_HEAT,
   PAYMENTS,
-  SEED_CUSTOMERS,
-  SEED_ORDERS,
   STATUS_DOT,
   STATUS_LABEL,
   cop,
@@ -95,7 +90,6 @@ import {
   orderSubtotal,
   orderTotal,
   orderUnits,
-  pct,
   relTime,
   unitPriceFor,
   type AdminAuthConfig,
@@ -103,7 +97,6 @@ import {
   type CustomerProfile,
   type DeliveryType,
   type Order,
-  type OrderChannel,
   type OrderLine,
   type OrderStatus,
   type ProductCategory,
@@ -133,6 +126,7 @@ import {
   DEFAULT_QUOTE_CONFIG,
   loadLocalQuoteConfig,
   saveLocalQuoteConfig,
+  type PrefillProductFromQuote,
   type PrefillQuoteLine,
   type QuoteCalculatorConfig,
 } from "@/lib/quote-calculator";
@@ -191,7 +185,6 @@ export interface CorbelDashboardProps {
   className?: string;
 }
 
-const YEAR = 2026;
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
 const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -853,7 +846,15 @@ const TICK_LINES = Array.from({ length: TICKS }, (_, i) => {
   return { x1: 120 + r1 * Math.cos(a), y1: 125 - r1 * Math.sin(a), x2: 120 + r2 * Math.cos(a), y2: 125 - r2 * Math.sin(a) };
 });
 
-function ProductionGauge({ score, delta }: { score: number; delta: number }) {
+function getOrderDate(o: Order): Date {
+  if (o.createdAt) {
+    const parsed = new Date(o.createdAt);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date(Date.now() - Math.max(0, o.placed || 0) * 60000);
+}
+
+function ProductionGauge({ score, delta }: { score: number; delta?: number }) {
   const id = useId().replace(/:/g, "");
   const reduce = useReducedMotion();
   const v = useMotionValue(0);
@@ -907,22 +908,28 @@ function ProductionGauge({ score, delta }: { score: number; delta: number }) {
       <div className="absolute inset-x-0 bottom-0 grid justify-items-center gap-0.5">
         <p className="flex items-center gap-1.5">
           <motion.b className="text-[34px] font-semibold leading-none tracking-[-0.035em]">{txt}</motion.b>
-          <span className={`cb-delta ${delta < 0 ? "is-down" : ""}`}>
-            <ArrowUp size={12} strokeWidth={2.4} aria-hidden="true" />
-            {delta >= 0 ? "+" : "−"}
-            {Math.abs(delta)}
-          </span>
+          {delta !== undefined && (
+            <span className={`cb-delta ${delta < 0 ? "is-down" : ""}`}>
+              <ArrowUp size={12} strokeWidth={2.4} aria-hidden="true" />
+              {delta >= 0 ? "+" : "−"}
+              {Math.abs(delta)}
+            </span>
+          )}
         </p>
-        <small className="cb-faint text-xs">de 100 puntos</small>
+        <small className="cb-faint text-xs">% de órdenes completadas</small>
       </div>
     </div>
   );
 }
 
-function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number }) {
+const AXIS_STEPS = [25_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000];
+
+function RevenueChart({ orders }: { orders: Order[] }) {
+  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const currentMonth = useMemo(() => new Date().getMonth(), []);
   const [year, setYear] = useState<"cur" | "prev">("cur");
-  const [pinned, setPinned] = useState(ACTIVE_MONTH_IDX);
-  const [shown, setShown] = useState(ACTIVE_MONTH_IDX);
+  const [pinned, setPinned] = useState(currentMonth);
+  const [shown, setShown] = useState(currentMonth);
   const [entered, setEntered] = useState(false);
   const [plotRef, plot] = useSize<HTMLDivElement>();
   const colsRef = useRef<HTMLDivElement>(null);
@@ -933,29 +940,44 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
     return () => window.clearTimeout(t);
   }, [reduce]);
 
-  const series = (y: "cur" | "prev") => {
-    const base =
-      scope === "all"
-        ? MONTHLY_BASE_K.web[y].map((v, i) => v + (MONTHLY_BASE_K.manual[y][i] ?? 0))
-        : MONTHLY_BASE_K[scope][y].slice();
-    if (y === "cur") base[ACTIVE_MONTH_IDX] = Math.round((base[ACTIVE_MONTH_IDX] ?? 0) + liveBonusK);
-    return base;
-  };
+  const { curRev, prevRev, curCounts, prevCounts } = useMemo(() => {
+    const cRev = Array(12).fill(0) as number[];
+    const pRev = Array(12).fill(0) as number[];
+    const cCnt = Array(12).fill(0) as number[];
+    const pCnt = Array(12).fill(0) as number[];
 
-  const data = series(year);
-  const prev = series("prev");
-  const cur = series("cur");
-  const maxVal = Math.max(...cur, ...prev) * 1.12;
-  const step = Math.ceil(maxVal / 4 / 200) * 200;
-  const axisMax = Math.max(400, step * 4);
+    for (const o of orders) {
+      const d = getOrderDate(o);
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const amt = orderTotal(o);
+      if (y === currentYear) {
+        cRev[m] += amt;
+        cCnt[m] += 1;
+      } else if (y === currentYear - 1) {
+        pRev[m] += amt;
+        pCnt[m] += 1;
+      }
+    }
+    return { curRev: cRev, prevRev: pRev, curCounts: cCnt, prevCounts: pCnt };
+  }, [orders, currentYear]);
 
-  const isFc = (i: number) => year === "cur" && i > ACTIVE_MONTH_IDX;
-  const done = data.filter((_, i) => !isFc(i));
-  const avg = done.reduce((a, b) => a + b, 0) / done.length;
-  const total = done.reduce((a, b) => a + b, 0) * 1000;
-  const yr = year === "cur" ? YEAR : YEAR - 1;
+  const data = year === "cur" ? curRev : prevRev;
+  const counts = year === "cur" ? curCounts : prevCounts;
+  const peak = Math.max(...curRev, ...prevRev, 0);
+  const targetMax = peak > 0 ? peak * 1.15 : 100_000;
+  const chosenStep =
+    AXIS_STEPS.find((s) => s * 4 >= targetMax) ?? Math.ceil(targetMax / 4 / 1_000_000) * 1_000_000;
+  const axisMax = Math.max(100_000, chosenStep * 4);
+
+  const total = data.reduce((a, b) => a + b, 0);
+  const activeMonths = data.filter((x) => x > 0).length;
+  const avg = activeMonths > 0 ? total / activeMonths : 0;
+  const yr = year === "cur" ? currentYear : currentYear - 1;
   const v = data[shown] ?? 0;
-  const yoy = year === "cur" ? ((cur[shown] ?? 0) - (prev[shown] ?? 1)) / Math.max(1, prev[shown] ?? 1) : null;
+  const shownCount = counts[shown] ?? 0;
+  const prevVal = prevRev[shown] ?? 0;
+  const yoy = year === "cur" && prevVal > 0 ? ((curRev[shown] ?? 0) - prevVal) / prevVal : null;
   const H = plot.h || 236;
   const tipY = Math.max(-10, (H * fillY(v, axisMax)) / 100 - 94);
 
@@ -970,18 +992,18 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
     <>
       <header className="mb-3.5 flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
-          Facturación mensual (COP) <InfoDot text="Ingresos por pedidos registrados. Noviembre y diciembre muestran proyección." />
+          Facturación mensual (COP) <InfoDot text="Suma real de tus pedidos registrados por mes según su fecha de creación." />
         </h2>
         <span className="cb-faint text-[12.5px] max-sm:order-3 max-sm:w-full">
-          {cop(total)} {year === "cur" ? "acumulado este año" : `en ${YEAR - 1}`}
+          {cop(total)} {year === "cur" ? `acumulado en ${currentYear}` : `en ${currentYear - 1}`}
         </span>
         <div className="ml-auto">
           <Segmented
             small
             label="Año"
             items={[
-              { id: "prev", label: String(YEAR - 1) },
-              { id: "cur", label: String(YEAR) },
+              { id: "prev", label: String(currentYear - 1) },
+              { id: "cur", label: String(currentYear) },
             ]}
             value={year}
             onChange={(y) => setYear(y as "cur" | "prev")}
@@ -995,23 +1017,25 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
               <div key={i} className="relative h-0 pl-12 max-sm:pl-10">
                 <i className="block border-t border-dashed border-[var(--cb-line-2)]" />
                 <span className="cb-faint absolute left-0 -top-2 w-10 text-right text-[11px] max-sm:w-9">
-                  {i === 4 ? "$0" : copK(axisMax * (1 - i / 4) * 1000)}
+                  {i === 4 ? "$0" : copK(axisMax * (1 - i / 4))}
                 </span>
               </div>
             ))}
           </div>
 
-          <motion.div
-            className="pointer-events-none absolute left-12 right-0 top-0 z-[2] h-0 border-t-[1.5px] border-dashed border-[var(--cb-c4)] max-sm:left-10"
-            initial={{ opacity: 0, y: H }}
-            animate={{ opacity: 1, y: H * (1 - avg / axisMax) }}
-            transition={{ duration: 0.9, ease: EXPO }}
-            aria-hidden="true"
-          >
-            <span className="absolute -top-[21px] right-0 rounded-md bg-[var(--cb-sea-soft)] px-[7px] py-px text-[11px] font-semibold text-[var(--cb-sea)]">
-              prom. {copK(avg * 1000)}
-            </span>
-          </motion.div>
+          {avg > 0 && (
+            <motion.div
+              className="pointer-events-none absolute left-12 right-0 top-0 z-[2] h-0 border-t-[1.5px] border-dashed border-[var(--cb-c4)] max-sm:left-10"
+              initial={{ opacity: 0, y: H }}
+              animate={{ opacity: 1, y: H * (1 - avg / axisMax) }}
+              transition={{ duration: 0.9, ease: EXPO }}
+              aria-hidden="true"
+            >
+              <span className="absolute -top-[21px] right-0 rounded-md bg-[var(--cb-sea-soft)] px-[7px] py-px text-[11px] font-semibold text-[var(--cb-sea)]">
+                prom. {copK(avg)}
+              </span>
+            </motion.div>
+          )}
 
           <div
             ref={colsRef}
@@ -1041,12 +1065,14 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
             >
               <span className="relative h-full w-[min(30px,66%)] overflow-hidden rounded-full">
                 <motion.span
-                  className={`cb-lens absolute inset-0 rounded-full ${isFc(shown) ? "is-fc" : ""}`}
+                  className="cb-lens absolute inset-0 rounded-full"
                   initial={{ y: "100%" }}
                   animate={{ y: `${fillY(v, axisMax)}%` }}
                   transition={{ duration: 0.55, ease: EXPO }}
                 >
-                  <span className="absolute left-1/2 top-[7px] -ml-[5px] h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_0_4px_rgba(255,255,255,.3)]" />
+                  {v > 0 && (
+                    <span className="absolute left-1/2 top-[7px] -ml-[5px] h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_0_4px_rgba(255,255,255,.3)]" />
+                  )}
                 </motion.span>
               </span>
             </motion.div>
@@ -1055,14 +1081,14 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
               <button
                 key={m}
                 type="button"
-                aria-label={`${m} ${yr}: ${cop((data[i] ?? 0) * 1000)}`}
+                aria-label={`${m} ${yr}: ${cop(data[i] ?? 0)}`}
                 onFocus={() => setShown(i)}
                 onBlur={() => setShown(pinned)}
                 className="relative flex h-full justify-center rounded-[10px]"
               >
                 <span className="relative h-full w-[min(30px,66%)] overflow-hidden rounded-full">
                   <motion.span
-                    className={`absolute inset-0 rounded-full ${isFc(i) ? "cb-hatch-fc" : "cb-hatch"}`}
+                    className="cb-hatch absolute inset-0 rounded-full"
                     initial={{ y: "100%" }}
                     animate={{ y: `${fillY(data[i] ?? 0, axisMax)}%` }}
                     transition={{ duration: 0.85, ease: EXPO, delay: 0.1 + i * 0.03 }}
@@ -1090,16 +1116,15 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
                   <span>
                     {MONTHS[shown]} {yr}
                   </span>
-                  {isFc(shown) && <em className="rounded-[5px] bg-[rgba(142,195,234,.25)] px-1.5 py-px text-[11px] not-italic">Meta</em>}
                 </p>
                 <dl className="m-0 grid gap-1">
                   <div className="flex justify-between gap-4">
                     <dt className="opacity-70">Ingresos</dt>
-                    <dd className="m-0 font-semibold">{cop(v * 1000)}</dd>
+                    <dd className="m-0 font-semibold">{cop(v)}</dd>
                   </div>
                   <div className="flex justify-between gap-4">
-                    <dt className="opacity-70">Pedidos aprox.</dt>
-                    <dd className="m-0 font-semibold">{Math.max(1, Math.round((v * 1000) / 88000))}</dd>
+                    <dt className="opacity-70">Pedidos</dt>
+                    <dd className="m-0 font-semibold">{shownCount}</dd>
                   </div>
                   <div className="flex justify-between gap-4">
                     <dt className="opacity-70">vs año ant.</dt>
@@ -1117,13 +1142,22 @@ function RevenueChart({ scope, liveBonusK }: { scope: Scope; liveBonusK: number 
   );
 }
 
-/** Incoming orders demand heatmap (replaces website visits heatmap!) */
-function OrderDemandHeatmap({ scope }: { scope: Scope }) {
-  const h =
-    scope === "all"
-      ? ORDER_HEAT.web.map((row, r) => row.map((v, c) => v + (ORDER_HEAT.manual[r]?.[c] ?? 0)))
-      : ORDER_HEAT[scope];
-  const max = Math.max(...h.flat(), 1);
+/** Real incoming orders demand heatmap built 100% from actual order timestamps */
+function OrderDemandHeatmap({ orders }: { orders: Order[] }) {
+  const h = useMemo(() => {
+    const grid = Array.from({ length: 4 }, () => Array(7).fill(0) as number[]);
+    for (const o of orders) {
+      const d = getOrderDate(o);
+      const col = (d.getDay() + 6) % 7; // 0 = Lun ... 6 = Dom
+      const hr = d.getHours();
+      const row = hr < 8 ? 0 : hr < 12 ? 1 : hr < 18 ? 2 : 3;
+      grid[row][col] += 1;
+    }
+    return grid;
+  }, [orders]);
+
+  const rawMax = Math.max(...h.flat(), 0);
+  const max = Math.max(1, rawMax);
   const level = (v: number) => (v <= 0 ? 0 : Math.max(1, Math.ceil((v / max) * 4)));
   const [hot, setHot] = useState<{ r: number; c: number; x: number; y: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -1139,14 +1173,14 @@ function OrderDemandHeatmap({ scope }: { scope: Scope }) {
     <div ref={cardRef} className="relative">
       <header className="mb-3.5 flex min-h-8 items-center gap-2.5">
         <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
-          Pedidos por día y horario <InfoDot text="Cuándo entran más pedidos al taller para planear cortes láser y entregas." />
+          Pedidos por día y horario <InfoDot text="Distribución real de día y hora en que ingresan tus pedidos." />
         </h2>
         <div className="cb-faint ml-auto flex items-center gap-1 text-[11px]" aria-hidden="true">
           <span className="mx-0.5">0</span>
           {[0, 1, 2, 3, 4].map((l) => (
             <i key={l} className="h-3.5 w-3.5 rounded" style={{ background: `var(--cb-heat-${l})` }} />
           ))}
-          <span className="mx-0.5">{max}+</span>
+          <span className="mx-0.5">{rawMax > 0 ? `${rawMax}+` : "1+"}</span>
         </div>
       </header>
       <div
@@ -1168,7 +1202,7 @@ function OrderDemandHeatmap({ scope }: { scope: Scope }) {
             {row.map((v, c) => (
               <span key={c} className="h-8 max-md:h-[26px]" onPointerEnter={(e) => show(r, c, e.currentTarget)}>
                 <motion.i
-                  key={scope}
+                  key={`${orders.length}-${r}-${c}`}
                   className="block h-full rounded-[10px] max-md:rounded-[7px]"
                   style={{
                     background: `var(--cb-heat-${level(v)})`,
@@ -1176,7 +1210,7 @@ function OrderDemandHeatmap({ scope }: { scope: Scope }) {
                   }}
                   initial={{ scale: 0.65, opacity: 0.4 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.45, ease: BACK, delay: 0.05 + (r * 7 + c) * 0.015 }}
+                  transition={{ duration: 0.45, ease: BACK, delay: 0.03 + (r * 7 + c) * 0.01 }}
                 />
               </span>
             ))}
@@ -1192,7 +1226,7 @@ function OrderDemandHeatmap({ scope }: { scope: Scope }) {
             exit={{ opacity: 0, scale: 0.94 }}
             style={{ translateX: "-50%" }}
           >
-            <b className="font-semibold">{h[hot.r]?.[hot.c] ?? 0} pedidos</b>
+            <b className="font-semibold">{h[hot.r]?.[hot.c] ?? 0} pedido(s)</b>
             <span className="opacity-70">
               {DAYS[hot.c]}, {DAYPARTS[hot.r]}
             </span>
@@ -1203,40 +1237,57 @@ function OrderDemandHeatmap({ scope }: { scope: Scope }) {
   );
 }
 
-/** Category breakdown Donut driven LIVE by actual orders! */
+/** Category breakdown Donut driven 100% by real orders (zero placeholder categories!) */
 const GAP = 1.4;
 function CategoryDonut({ orders }: { orders: Order[] }) {
   const [focus, setFocus] = useState(-1);
-  const catSet = new Set<string>(DEFAULT_CATEGORIES);
-  orders.forEach((o) => o.lines.forEach((l) => catSet.add(l.category)));
-  const totals = Array.from(catSet)
-    .map((cat) => ({
-      label: cat,
-      value: orders.reduce(
-        (sum, o) => sum + o.lines.filter((l) => l.category === cat).reduce((s, l) => s + l.qty * l.unitPrice, 0),
-        0,
-      ),
-    }))
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 5);
-  const rawTotal = totals.reduce((a, b) => a + b.value, 0);
-  const grandTotal = Math.max(1, rawTotal);
+
+  const { totals, rawTotal } = useMemo(() => {
+    const map = new Map<string, { label: string; value: number; units: number }>();
+    for (const o of orders) {
+      for (const l of o.lines) {
+        const cat = (l.category || "Sin categoría").trim() || "Sin categoría";
+        const cur = map.get(cat) ?? { label: cat, value: 0, units: 0 };
+        cur.value += l.qty * l.unitPrice;
+        cur.units += l.qty;
+        map.set(cat, cur);
+      }
+    }
+    const sorted = Array.from(map.values()).sort((a, b) => b.value - a.value || b.units - a.units);
+    let compact = sorted;
+    if (sorted.length > 5) {
+      const top4 = sorted.slice(0, 4);
+      const rest = sorted.slice(4);
+      compact = [
+        ...top4,
+        {
+          label: "Otras",
+          value: rest.reduce((s, r) => s + r.value, 0),
+          units: rest.reduce((s, r) => s + r.units, 0),
+        },
+      ];
+    }
+    const sum = compact.reduce((a, b) => a + b.value, 0);
+    return { totals: compact, rawTotal: sum };
+  }, [orders]);
+
+  const grandTotal = rawTotal > 0 ? rawTotal : 0;
   let acc = 0;
   const segs = totals.map((p) => {
-    const len = (p.value / grandTotal) * 100;
+    const len = grandTotal > 0 ? (p.value / grandTotal) * 100 : 0;
     const s = { start: acc, len };
     acc += len;
     return s;
   });
   const big = totals.reduce((b, p, j) => (p.value > (totals[b]?.value ?? 0) ? j : b), 0);
-  const k = focus < 0 ? big : focus;
+  const k = focus >= 0 && focus < totals.length ? focus : big;
   const active = totals[k];
 
   return (
     <>
       <header className="mb-3.5 flex min-h-8 items-center">
         <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
-          Pedidos por categoría <InfoDot text="Participación de facturación según los pedidos actuales del taller." />
+          Pedidos por categoría <InfoDot text="Facturación real agrupada únicamente por las categorías de tus pedidos actuales." />
         </h2>
       </header>
       <div className="grid grid-cols-[minmax(0,1fr)_164px] items-center gap-4 max-sm:grid-cols-1">
@@ -1244,26 +1295,36 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
           <p className="text-[24px] font-semibold leading-[1.1] tracking-[-0.025em]">
             <Count value={rawTotal} format={cop} duration={1} />
           </p>
-          <p className="cb-faint mt-1 text-[12.5px]">Subtotal productos · {orders.length} órdenes</p>
-          <ul className="m-0 mt-3 grid list-none gap-0.5 p-0">
-            {totals.map((part, i) => (
-              <li key={part.label}>
-                <button
-                  type="button"
-                  onPointerEnter={() => setFocus(i)}
-                  onPointerLeave={() => setFocus(-1)}
-                  onClick={() => setFocus((f) => (f === i ? -1 : i))}
-                  className={`-ml-2 flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 transition-opacity hover:bg-[var(--cb-well)] ${
-                    focus >= 0 && focus !== i ? "opacity-40" : ""
-                  }`}
-                >
-                  <i className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: `var(--cb-c${i + 1})` }} />
-                  <span className="cb-muted flex-1 truncate text-left text-[12.5px]">{part.label}</span>
-                  <b className="text-[12.5px] font-semibold">{copK(part.value)}</b>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <p className="cb-faint mt-1 text-[12.5px]">Subtotal productos · {orders.length} orden(es)</p>
+          {totals.length === 0 ? (
+            <p className="cb-faint mt-4 rounded-xl bg-[var(--cb-well)] px-3 py-2.5 text-xs">
+              Aún no hay pedidos registrados en este filtro.
+            </p>
+          ) : (
+            <ul className="m-0 mt-3 grid list-none gap-0.5 p-0">
+              {totals.map((part, i) => (
+                <li key={part.label}>
+                  <button
+                    type="button"
+                    onPointerEnter={() => setFocus(i)}
+                    onPointerLeave={() => setFocus(-1)}
+                    onClick={() => setFocus((f) => (f === i ? -1 : i))}
+                    className={`-ml-2 flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 transition-opacity hover:bg-[var(--cb-well)] ${
+                      focus >= 0 && focus !== i ? "opacity-40" : ""
+                    }`}
+                  >
+                    <i className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: `var(--cb-c${i + 1})` }} />
+                    <span className="cb-muted flex-1 truncate text-left text-[12.5px]">
+                      {part.label} <small className="cb-faint">({part.units})</small>
+                    </span>
+                    <b className="whitespace-nowrap text-[12.5px] font-semibold">
+                      {part.value >= 1_000_000 ? copK(part.value) : cop(part.value)}
+                    </b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
         <div className="relative aspect-square w-[164px] max-sm:row-start-1 max-sm:w-36 max-sm:justify-self-center">
           <svg viewBox="0 0 160 160" className="block h-full w-full overflow-visible">
@@ -1271,7 +1332,7 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
             {segs.map((s, i) =>
               s.len > 0.5 ? (
                 <motion.circle
-                  key={i}
+                  key={totals[i]?.label || i}
                   cx="80"
                   cy="80"
                   r="62"
@@ -1283,8 +1344,8 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
                   onPointerLeave={() => setFocus(-1)}
                   initial={{ pathLength: 0, rotate: -90 }}
                   animate={{
-                    pathLength: Math.max(0.005, s.len - GAP) / 100,
-                    rotate: -90 + (s.start + GAP / 2) * 3.6,
+                    pathLength: Math.max(0.005, s.len - (segs.filter((x) => x.len > 0.5).length > 1 ? GAP : 0)) / 100,
+                    rotate: -90 + (s.start + (segs.filter((x) => x.len > 0.5).length > 1 ? GAP / 2 : 0)) * 3.6,
                     opacity: focus < 0 || focus === i ? 1 : 0.32,
                     scale: focus === i ? 1.05 : 1,
                   }}
@@ -1296,9 +1357,9 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
           </svg>
           <div className="pointer-events-none absolute inset-0 grid place-content-center px-4 text-center">
             <b className="text-[24px] font-semibold leading-none tracking-[-0.03em]">
-              {active ? `${Math.round((active.value / grandTotal) * 100)}%` : "0%"}
+              {active && grandTotal > 0 ? `${Math.round((active.value / grandTotal) * 100)}%` : "0%"}
             </b>
-            <small className="cb-faint mt-1 truncate text-[11px]">{active?.label}</small>
+            <small className="cb-faint mt-1 truncate text-[11px]">{active?.label ?? "Sin datos"}</small>
           </div>
         </div>
       </div>
@@ -1306,7 +1367,7 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
   );
 }
 
-/* ── View 1: Resumen (Order Analytics) ─────────────────────────────────── */
+/* ── View 1: Resumen (100% Real Order Analytics) ───────────────────────── */
 function DashboardView({
   orders,
   storeName,
@@ -1333,16 +1394,47 @@ function DashboardView({
   const totalUnits = scoped.reduce((s, o) => s + orderUnits(o), 0);
   const avgTicket = scoped.length ? totalRev / scoped.length : 0;
   const doneCount = scoped.filter((o) => o.status === "entregado" || o.status === "enviado").length;
-  const fulfillmentScore = scoped.length ? Math.min(98, Math.round(62 + (doneCount / scoped.length) * 36)) : 80;
-  const liveBonusK = Math.max(0, (orders.length - SEED_ORDERS.length) * 85);
+  const fulfillmentScore = scoped.length ? Math.round((doneCount / scoped.length) * 100) : 0;
+
+  // Mini visualizations driven strictly by real orders
+  const activeSeries = useMemo(() => {
+    const byStatus = [
+      scoped.filter((o) => o.status === "pendiente").reduce((s, o) => s + orderTotal(o), 0),
+      scoped.filter((o) => o.status === "produccion").reduce((s, o) => s + orderTotal(o), 0),
+      scoped.filter((o) => o.status === "listo").reduce((s, o) => s + orderTotal(o), 0),
+    ];
+    return byStatus;
+  }, [scoped]);
+
+  const recentRevBars = useMemo(() => {
+    const now = new Date();
+    return [3, 2, 1, 0].map((offset) => {
+      const target = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+      return scoped
+        .filter((o) => {
+          const d = getOrderDate(o);
+          return d.getFullYear() === target.getFullYear() && d.getMonth() === target.getMonth();
+        })
+        .reduce((s, o) => s + orderTotal(o), 0);
+    });
+  }, [scoped]);
+
+  const ticketBars = useMemo(() => {
+    const recent = scoped.slice(0, 8).map((o) => orderTotal(o)).reverse();
+    const maxT = Math.max(...recent, 1);
+    const padded = [...Array(Math.max(0, 8 - recent.length)).fill(0), ...recent];
+    return padded.map((v) => (v > 0 ? Math.max(0.15, v / maxT) : 0));
+  }, [scoped]);
 
   const doExport = () => {
+    const curYr = new Date().getFullYear();
     const rows: (string | number)[][] = [
       [storeName, "Reporte de Pedidos (COP)"],
       [],
-      ["Orden", "Cliente", "Teléfono", "Ciudad", "Canal", "Entrega", "Estado", "Piezas", "Total COP"],
+      ["Orden", "Fecha", "Cliente", "Teléfono", "Ciudad", "Canal", "Entrega", "Estado", "Piezas", "Total COP"],
       ...scoped.map((o) => [
         o.id,
+        getOrderDate(o).toLocaleDateString("es-CO"),
         o.customerName,
         o.shipping.phone,
         `${o.shipping.city}, ${o.shipping.department}`,
@@ -1357,7 +1449,7 @@ function DashboardView({
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `pixel-cnc-pedidos-${YEAR}.csv`;
+    a.download = `pixel-cnc-pedidos-${curYr}.csv`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setExported(true);
@@ -1373,7 +1465,7 @@ function DashboardView({
         </div>
         <p className="cb-faint flex items-center gap-1.5 text-[12.5px] max-md:hidden">
           <Clock size={15} aria-hidden="true" />
-          Resumen en vivo · {scoped.length} órdenes registradas
+          Resumen en vivo · {scoped.length} orden(es) reales
         </p>
         <div className="flex gap-2 max-sm:w-full">
           <button type="button" className="cb-btn max-sm:flex-1" onClick={doExport}>
@@ -1394,37 +1486,35 @@ function DashboardView({
               i={0}
               tone="sky"
               label="Pedidos activos"
-              tip="Valor en COP de las órdenes pendientes, en corte o listas por despachar."
+              tip="Valor real en COP de las órdenes pendientes, en corte o listas por despachar."
               value={activeValue}
               format={cop}
               subText={`${openOrders.length} orden(es) en curso`}
               more="Gestionar pedidos"
               onMore={() => onGo("orders")}
             >
-              <MiniBars values={[190, 260, Math.max(120, activeValue / 1000)]} delay={0.3} />
+              <MiniBars values={activeSeries} delay={0.3} />
             </KpiTile>
             <KpiTile
               i={1}
               tone="mint"
               label="Total facturado"
-              tip="Suma total de los pedidos registrados en este canal."
+              tip="Suma real de todos los pedidos registrados en este canal."
               value={totalRev}
               format={cop}
-              delta={0.148}
-              subText="en pedidos"
+              subText={`${scoped.length} orden(es) registradas`}
               more="Ver historial"
               onMore={() => onGo("orders")}
             >
-              <MiniBars values={[420, 610, 840, Math.max(500, totalRev / 1000)]} delay={0.35} />
+              <MiniBars values={recentRevBars} delay={0.35} />
             </KpiTile>
             <KpiTile
               i={2}
               tone="lemon"
               label="Piezas producidas"
-              tip="Total de unidades cortadas o grabadas en los pedidos actuales vs meta de 200 pzas."
+              tip="Total real de unidades en tus pedidos actuales vs meta de 200 pzas."
               value={totalUnits}
               format={num}
-              delta={0.094}
               subText="meta 200 pzas"
               more="Ver catálogo"
               onMore={() => onGo("products")}
@@ -1435,15 +1525,14 @@ function DashboardView({
               i={3}
               tone="coral"
               label="Ticket promedio"
-              tip="Valor promedio en COP por cada pedido recibido."
+              tip="Valor promedio real en COP por cada pedido recibido."
               value={avgTicket}
               format={cop}
-              delta={0.062}
-              subText="por orden"
+              subText="promedio por orden"
               more="Ver clientes"
               onMore={() => onGo("customers")}
             >
-              <Equaliser values={[0.45, 0.62, 0.54, 0.78, 0.66, 0.85, 0.72, 0.92]} delay={0.35} />
+              <Equaliser values={ticketBars} delay={0.35} />
             </KpiTile>
           </section>
 
@@ -1454,14 +1543,18 @@ function DashboardView({
           >
             <header className="mb-3.5 flex min-h-8 items-center @[700px]:col-span-2">
               <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">
-                Ritmo del taller <InfoDot text="Indicador de cumplimiento basado en pedidos despachados y entregados frente a abiertos." />
+                Ritmo del taller <InfoDot text="Porcentaje real de pedidos enviados o entregados sobre el total registrado." />
               </h2>
             </header>
-            <ProductionGauge score={fulfillmentScore} delta={4} />
+            <ProductionGauge score={fulfillmentScore} />
             <div className="flex flex-col @[1100px]:contents">
               <div className="mt-4 grid gap-1">
                 <h3 className="text-sm font-semibold">
-                  {openOrders.length <= 3 ? "Producción al día" : "Cola de corte activa"}
+                  {scoped.length === 0
+                    ? "Sin pedidos aún"
+                    : openOrders.length <= 3
+                      ? "Producción al día"
+                      : "Cola de corte activa"}
                 </h3>
                 <p className="cb-muted text-[12.5px]">
                   {openOrders.length} orden(es) pendientes de corte o despacho y {doneCount} completadas.
@@ -1478,11 +1571,11 @@ function DashboardView({
           </Land>
 
           <Land i={2} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-8" label="Facturación mensual">
-            <RevenueChart scope={scope} liveBonusK={liveBonusK} />
+            <RevenueChart orders={scoped} />
           </Land>
 
           <Land i={3} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-7" label="Pedidos por horario">
-            <OrderDemandHeatmap scope={scope} />
+            <OrderDemandHeatmap orders={scoped} />
           </Land>
 
           <Land i={4} className="cb-pane col-span-12 p-5 max-sm:p-4 @[1100px]:col-span-5" label="Distribución por categoría">
@@ -3365,8 +3458,8 @@ export default function CorbelDashboard({
   const [adminAuth, setAdminAuth] = useState<AdminAuthConfig>(DEFAULT_ADMIN_AUTH);
   const [products, setProducts] = useState<CatalogProduct[]>(CATALOG_PRODUCTS);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
-  const [customers, setCustomers] = useState<CustomerProfile[]>(SEED_CUSTOMERS);
-  const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
+  const [customers, setCustomers] = useState<CustomerProfile[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [authenticated, setAuthenticated] = useState(false);
   const [adminEmail, setAdminEmail] = useState<string | undefined>(undefined);
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>("local");
@@ -3381,6 +3474,7 @@ export default function CorbelDashboard({
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [prefillCust, setPrefillCust] = useState<CustomerProfile | null>(null);
   const [prefillQuote, setPrefillQuote] = useState<PrefillQuoteLine | null>(null);
+  const [prefillProduct, setPrefillProduct] = useState<PrefillProductFromQuote | null>(null);
   const [quoteConfig, setQuoteConfig] = useState<QuoteCalculatorConfig>(DEFAULT_QUOTE_CONFIG);
   const quoteSaveTimerRef = useRef<number | null>(null);
   const [editCust, setEditCust] = useState<{ data: CustomerProfile; isNew: boolean } | null>(null);
@@ -3468,8 +3562,10 @@ export default function CorbelDashboard({
   useEffect(() => {
     let active = true;
     const saved = loadPixelStore();
-    setOrders(saved.orders);
-    setCustomers(saved.customers);
+    if (!isSupabaseConfigured()) {
+      setOrders(saved.orders);
+      setCustomers(saved.customers);
+    }
     setSender(saved.sender);
     setProducts(saved.products);
     setCategories(saved.categories);
@@ -4267,6 +4363,8 @@ export default function CorbelDashboard({
                   <ProductsManager
                     products={products}
                     categories={categories}
+                    prefillProduct={prefillProduct}
+                    onClearPrefillProduct={() => setPrefillProduct(null)}
                     onSaveProduct={handleSaveProduct}
                     onDeleteProduct={handleDeleteProduct}
                     onToggleActive={handleToggleProductActive}
@@ -4284,6 +4382,10 @@ export default function CorbelDashboard({
                       setPrefillCust(null);
                       setPrefillQuote(quoteLine);
                       setNewOrderOpen(true);
+                    }}
+                    onCreateProductFromQuote={(productDraft) => {
+                      setPrefillProduct(productDraft);
+                      go("products");
                     }}
                     toast={toast}
                   />

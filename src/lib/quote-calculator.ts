@@ -64,6 +64,16 @@ export interface PrefillQuoteLine {
   customNote: string;
 }
 
+export interface PrefillProductFromQuote {
+  name: string;
+  category: string;
+  price: number;
+  dimensions: string;
+  material: string;
+  description: string;
+  specifications: string[];
+}
+
 export const QUOTE_CALC_STORAGE_KEY = "pixel_cnc_quote_calc_v1";
 
 /**

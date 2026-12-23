@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
   Calculator,
+  Camera,
   Check,
   Clock,
   Copy,
@@ -21,6 +22,7 @@ import {
   calculatePieceQuote,
   computeMaterialMetrics,
   formatConstantCop,
+  type PrefillProductFromQuote,
   type PrefillQuoteLine,
   type QuoteCalculatorConfig,
   type QuoteMaterial,
@@ -33,6 +35,7 @@ interface QuoteCalculatorViewProps {
   storeName: string;
   onChangeConfig: (next: QuoteCalculatorConfig) => void;
   onCreateOrderFromQuote: (quote: PrefillQuoteLine) => void;
+  onCreateProductFromQuote: (productDraft: PrefillProductFromQuote) => void;
   toast: (text: string) => void;
 }
 
@@ -41,6 +44,7 @@ export function QuoteCalculatorView({
   storeName,
   onChangeConfig,
   onCreateOrderFromQuote,
+  onCreateProductFromQuote,
   toast,
 }: QuoteCalculatorViewProps) {
   const [tab, setTab] = useState<"quote" | "constants">("quote");
@@ -165,6 +169,28 @@ export function QuoteCalculatorView({
       qty: quote.qty,
       unitPrice: quote.suggestedUnitPrice,
       customNote: noteParts.join(" · "),
+    });
+  };
+
+  const handleSendToCatalogProduct = () => {
+    const cleanName = pieceName.trim()
+      ? pieceName.trim()
+      : `Diseño en ${quote.material.name} (${widthCm}×${heightCm} cm)`;
+    const dims = widthCm > 0 && heightCm > 0 ? `${widthCm} × ${heightCm} cm` : "";
+
+    onCreateProductFromQuote({
+      name: cleanName,
+      category: quote.material.category || "Letreros",
+      price: quote.suggestedUnitPrice,
+      dimensions: dims,
+      material: `${quote.material.name} corte láser`,
+      description: `Pieza personalizada en ${quote.material.name}${dims ? ` de ${dims}` : ""}, fabricada con corte y grabado láser de precisión en ${storeName}.`,
+      specifications: [
+        `Material: ${quote.material.name}`,
+        dims ? `Medidas: ${dims}` : "Medidas personalizables",
+        "Corte y grabado láser de alta precisión",
+        "Personalizable con nombre, logo o frase",
+      ],
     });
   };
 
@@ -556,9 +582,17 @@ export function QuoteCalculatorView({
               </button>
               <button
                 type="button"
+                onClick={handleSendToCatalogProduct}
+                disabled={quote.suggestedTotal <= 0}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-white/20 text-[13px] font-bold text-white ring-1 ring-white/25 transition hover:bg-white/30 disabled:opacity-50"
+              >
+                <Camera size={15} /> Guardar como producto (subir foto)
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleCopyWhatsApp()}
                 disabled={quote.suggestedTotal <= 0}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-white/15 text-[13px] font-semibold text-white transition hover:bg-white/25 disabled:opacity-50"
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-white/10 text-[13px] font-semibold text-white/90 transition hover:bg-white/20 disabled:opacity-50"
               >
                 {copied ? <Check size={15} /> : <Copy size={15} />}
                 {copied ? "¡Copiada para WhatsApp!" : "Copiar cotización para WhatsApp"}
