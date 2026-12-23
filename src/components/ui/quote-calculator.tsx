@@ -27,6 +27,7 @@ import {
   type QuoteCalculatorConfig,
   type QuoteMaterial,
 } from "@/lib/quote-calculator";
+import { FeatureHintTooltip } from "@/components/ui/update-tour-tooltip";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -580,14 +581,21 @@ export function QuoteCalculatorView({
               >
                 <Plus size={16} /> Crear pedido con esta cotización
               </button>
-              <button
-                type="button"
-                onClick={handleSendToCatalogProduct}
-                disabled={quote.suggestedTotal <= 0}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-white/20 text-[13px] font-bold text-white ring-1 ring-white/25 transition hover:bg-white/30 disabled:opacity-50"
+              <FeatureHintTooltip
+                badge="Nuevo"
+                title="Publica esta pieza en la tienda"
+                description="Abre el formulario de nuevo producto ya precargado con precio, medidas y material para que solo subas la foto."
+                side="top"
               >
-                <Camera size={15} /> Guardar como producto (subir foto)
-              </button>
+                <button
+                  type="button"
+                  onClick={handleSendToCatalogProduct}
+                  disabled={quote.suggestedTotal <= 0}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-white/20 text-[13px] font-bold text-white ring-1 ring-white/25 transition hover:bg-white/30 disabled:opacity-50"
+                >
+                  <Camera size={15} /> Guardar como producto (subir foto)
+                </button>
+              </FeatureHintTooltip>
               <button
                 type="button"
                 onClick={() => void handleCopyWhatsApp()}

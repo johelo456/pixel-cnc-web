@@ -31,6 +31,7 @@ import {
 } from "@/lib/pixel-cnc-data";
 import { uploadProductImageSmart } from "@/lib/supabase-api";
 import type { PrefillProductFromQuote } from "@/lib/quote-calculator";
+import { FeatureHintTooltip } from "@/components/ui/update-tour-tooltip";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -1110,22 +1111,29 @@ function ProductEditorSheet({
               </section>
 
               {isNew && (
-                <label className="cb-well flex cursor-pointer items-start gap-2.5 rounded-2xl p-3.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={notifyCustomers}
-                    onChange={(e) => setNotifyCustomers(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-[var(--cb-primary)]"
-                  />
-                  <span>
-                    <b className="inline-flex items-center gap-1.5 text-[13px] font-bold">
-                      <BellRing size={14} className="text-[var(--cb-up)]" /> Notificar por Push a clientes al publicar
-                    </b>
-                    <small className="cb-faint mt-0.5 block text-[11.5px]">
-                      Envía una alerta automática a todos los clientes que activaron notificaciones al realizar un pedido.
-                    </small>
-                  </span>
-                </label>
+                <FeatureHintTooltip
+                  badge="Push"
+                  title="Aviso automático a tus clientes"
+                  description="Envía una notificación nativa en celular y PC a todos los clientes que activaron alertas cuando realizaron un pedido."
+                  side="top"
+                >
+                  <label className="cb-well flex cursor-pointer items-start gap-2.5 rounded-2xl p-3.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={notifyCustomers}
+                      onChange={(e) => setNotifyCustomers(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[var(--cb-primary)]"
+                    />
+                    <span>
+                      <b className="inline-flex items-center gap-1.5 text-[13px] font-bold">
+                        <BellRing size={14} className="text-[var(--cb-up)]" /> Notificar por Push a clientes al publicar
+                      </b>
+                      <small className="cb-faint mt-0.5 block text-[11.5px]">
+                        Envía una alerta automática a todos los clientes que activaron notificaciones al realizar un pedido.
+                      </small>
+                    </span>
+                  </label>
+                </FeatureHintTooltip>
               )}
 
               {err && (

@@ -116,6 +116,12 @@ import { NewOrderSheet } from "@/components/ui/new-order-sheet";
 import { ProductsManager } from "@/components/ui/products-manager";
 import { AdminAuthGate } from "@/components/ui/admin-auth-gate";
 import { QuoteCalculatorView } from "@/components/ui/quote-calculator";
+import { AdminUpdatesTourButton } from "@/components/ui/update-tour-tooltip";
+import {
+  ADMIN_UPDATE_TOUR,
+  hasSeenCurrentAdminRelease,
+  markCurrentAdminReleaseSeen,
+} from "@/lib/admin-updates";
 import {
   clearPersistedAdminSessions,
   getAdminSessionExpiryInfo,
@@ -3449,6 +3455,11 @@ export default function CorbelDashboard({
 }: CorbelDashboardProps) {
   const reduce = useReducedMotion();
   const rootRef = useRef<HTMLDivElement>(null);
+  const [portalEl, setPortalEl] = useState<HTMLDivElement | null>(null);
+  const setRootNode = useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node;
+    setPortalEl(node);
+  }, []);
   const mainRef = useRef<HTMLElement>(null);
 
   const [theme, setTheme] = useState<CorbelTheme>(themeProp);
@@ -3481,6 +3492,9 @@ export default function CorbelDashboard({
   const [bell, setBell] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const [hasUnseenUpdate, setHasUnseenUpdate] = useState(false);
 
   const [pushPermission, setPushPermission] = useState<NotificationPermissionState>("default");
   const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
@@ -3614,6 +3628,17 @@ export default function CorbelDashboard({
     setSoundEnabledState(getSoundEnabled());
     void registerPixelServiceWorker().then(() => refreshPushState());
 
+    // Mostrar automáticamente 1 vez el tutorial de novedades cuando hay una actualización nueva
+    const unseen = !hasSeenCurrentAdminRelease();
+    setHasUnseenUpdate(unseen);
+    let tourTimer: number | null = null;
+    if (unseen) {
+      tourTimer = window.setTimeout(() => {
+        setTourStep(0);
+        setTourOpen(true);
+      }, 750);
+    }
+
     // Abrir orden directa si el usuario tocó una notificación push (?order=#PC-1050)
     try {
       const params = new URLSearchParams(window.location.search);
@@ -3680,6 +3705,7 @@ export default function CorbelDashboard({
     }
 
     return () => {
+      if (tourTimer) window.clearTimeout(tourTimer);
       unsubscribe();
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
@@ -4058,7 +4084,12 @@ export default function CorbelDashboard({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div ref={rootRef} data-theme={theme} data-palette={palette} className={`cb relative isolate min-h-screen w-full min-w-0 overflow-x-clip lg:h-[100dvh] lg:overflow-hidden ${className}`}>
+      <div
+        ref={setRootNode}
+        data-theme={theme}
+        data-palette={palette}
+        className={`cb relative isolate min-h-screen w-full min-w-0 overflow-x-clip lg:h-[100dvh] lg:overflow-hidden ${className}`}
+      >
         <style>{STYLE}</style>
         <div className="cb-mesh pointer-events-none fixed inset-0 -z-10 overflow-hidden lg:absolute" aria-hidden="true">
           <i />
@@ -4246,6 +4277,32 @@ export default function CorbelDashboard({
             </div>
 
             <div className="flex items-center gap-2 justify-self-end">
+              <AdminUpdatesTourButton
+                open={tourOpen}
+                stepIndex={tourStep}
+                hasUnseen={hasUnseenUpdate}
+                portalContainer={portalEl}
+                onToggleOpen={() => {
+                  if (tourOpen) {
+                    setTourOpen(false);
+                    markCurrentAdminReleaseSeen();
+                    setHasUnseenUpdate(false);
+                  } else {
+                    setTourStep(0);
+                    go(ADMIN_UPDATE_TOUR[0]?.targetView ?? "dashboard");
+                    setTourOpen(true);
+                  }
+                }}
+                onStepChange={(idx, targetView) => {
+                  setTourStep(idx);
+                  go(targetView);
+                }}
+                onDismiss={() => {
+                  setTourOpen(false);
+                  markCurrentAdminReleaseSeen();
+                  setHasUnseenUpdate(false);
+                }}
+              />
               {isSupabaseConfigured() && (
                 <button
                   type="button"
