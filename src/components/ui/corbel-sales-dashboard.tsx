@@ -1249,27 +1249,40 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
   const [focus, setFocus] = useState(-1);
 
   const { totals, rawTotal } = useMemo(() => {
-    const map = new Map<string, { label: string; value: number; units: number }>();
+    const map = new Map<string, { label: string; value: number; units: number; orderIds: Set<string> }>();
     for (const o of orders) {
       for (const l of o.lines) {
         const cat = (l.category || "Sin categoría").trim() || "Sin categoría";
-        const cur = map.get(cat) ?? { label: cat, value: 0, units: 0 };
-        cur.value += l.qty * l.unitPrice;
-        cur.units += l.qty;
+        const cur = map.get(cat) ?? { label: cat, value: 0, units: 0, orderIds: new Set<string>() };
+        cur.value += (Number(l.qty) || 0) * (Number(l.unitPrice) || 0);
+        cur.units += Number(l.qty) || 0;
+        cur.orderIds.add(o.id);
         map.set(cat, cur);
       }
     }
-    const sorted = Array.from(map.values()).sort((a, b) => b.value - a.value || b.units - a.units);
+    const sorted = Array.from(map.values())
+      .map((item) => ({
+        label: item.label,
+        value: item.value,
+        units: item.units,
+        orderCount: item.orderIds.size,
+        orderIds: item.orderIds,
+      }))
+      .sort((a, b) => b.value - a.value || b.units - a.units);
     let compact = sorted;
     if (sorted.length > 5) {
       const top4 = sorted.slice(0, 4);
       const rest = sorted.slice(4);
+      const otherOrders = new Set<string>();
+      for (const r of rest) r.orderIds.forEach((id) => otherOrders.add(id));
       compact = [
         ...top4,
         {
           label: "Otras",
           value: rest.reduce((s, r) => s + r.value, 0),
           units: rest.reduce((s, r) => s + r.units, 0),
+          orderCount: otherOrders.size,
+          orderIds: otherOrders,
         },
       ];
     }
@@ -1320,8 +1333,12 @@ function CategoryDonut({ orders }: { orders: Order[] }) {
                     }`}
                   >
                     <i className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: `var(--cb-c${i + 1})` }} />
-                    <span className="cb-muted flex-1 truncate text-left text-[12.5px]">
-                      {part.label} <small className="cb-faint">({part.units})</small>
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="cb-muted block truncate text-[12.5px] font-medium leading-tight">{part.label}</span>
+                      <small className="cb-faint block text-[10.5px] leading-tight">
+                        {part.orderCount} {part.orderCount === 1 ? "pedido" : "pedidos"} · {num(part.units)}{" "}
+                        {part.units === 1 ? "pza" : "pzas"}
+                      </small>
                     </span>
                     <b className="whitespace-nowrap text-[12.5px] font-semibold">
                       {part.value >= 1_000_000 ? copK(part.value) : cop(part.value)}
@@ -2649,6 +2666,7 @@ function resolveLinePickerKey(line: OrderLine, products: CatalogProduct[]): stri
 function OrderSheet({
   order,
   products,
+  categories,
   initialEditing = false,
   onClose,
   onAdvance,
@@ -2659,6 +2677,7 @@ function OrderSheet({
 }: {
   order: Order | null;
   products: CatalogProduct[];
+  categories: string[];
   initialEditing?: boolean;
   onClose: () => void;
   onAdvance: (id: string) => void;
@@ -2731,6 +2750,17 @@ function OrderSheet({
     return { p, v };
   };
 
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(["Trabajo a medida", ...categories]);
+    for (const p of products) {
+      if (p.category) set.add(p.category);
+    }
+    for (const l of draftLines) {
+      if (l.category) set.add(l.category);
+    }
+    return Array.from(set);
+  }, [categories, products, draftLines]);
+
   const updateDraftLine = (idx: number, patch: Partial<EditableOrderLine>) => {
     setDraftLines((prev) =>
       prev.map((ln, i) => {
@@ -2738,7 +2768,10 @@ function OrderSheet({
         const updated = { ...ln, ...patch };
         if (patch.productKey !== undefined) {
           if (patch.productKey === "") {
-            if (ln.productKey !== "") updated.name = "";
+            if (ln.productKey !== "") {
+              updated.name = "";
+              updated.category = "Trabajo a medida";
+            }
           } else {
             const { p, v } = resolvePickerKey(patch.productKey);
             if (p) {
@@ -2777,7 +2810,7 @@ function OrderSheet({
       {
         productKey: "",
         name: "",
-        category: "Letreros",
+        category: "Trabajo a medida",
         qty: 1,
         unitPrice: 0,
         customNote: "",
@@ -2952,15 +2985,31 @@ function OrderSheet({
                     )}
                   </div>
 
-                  <label className="grid gap-1">
-                    <span className="cb-faint text-[11px] font-semibold">Nombre del producto o servicio *</span>
-                    <input
-                      className="cb-input h-9 text-[13px]"
-                      placeholder="Ej: Letrero acrílico 50×30 cm, Corte MDF a medida..."
-                      value={ln.name}
-                      onChange={(e) => updateDraftLine(idx, { name: e.target.value })}
-                    />
-                  </label>
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_165px]">
+                    <label className="grid gap-1">
+                      <span className="cb-faint text-[11px] font-semibold">Nombre del producto o servicio *</span>
+                      <input
+                        className="cb-input h-9 text-[13px]"
+                        placeholder="Ej: Letrero acrílico 50×30 cm, Corte MDF a medida..."
+                        value={ln.name}
+                        onChange={(e) => updateDraftLine(idx, { name: e.target.value })}
+                      />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-faint text-[11px] font-semibold">Categoría</span>
+                      <select
+                        className="cb-input h-9 text-[12.5px]"
+                        value={ln.category}
+                        onChange={(e) => updateDraftLine(idx, { category: e.target.value })}
+                      >
+                        {categoryOptions.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     <label className="grid gap-1">
@@ -4519,6 +4568,7 @@ export default function CorbelDashboard({
         <OrderSheet
           order={orders.find((o) => o.id === openOrderId) ?? null}
           products={products}
+          categories={categories}
           initialEditing={openOrderEditMode}
           onClose={() => {
             setOpenOrderId(null);
@@ -4625,6 +4675,7 @@ export default function CorbelDashboard({
             setPrefillQuote(null);
           }}
           products={products}
+          categories={categories}
           customers={customers}
           prefillCustomer={prefillCust}
           prefillQuote={prefillQuote}

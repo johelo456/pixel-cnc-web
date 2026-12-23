@@ -24,6 +24,7 @@ interface NewOrderSheetProps {
   open: boolean;
   onClose: () => void;
   products: CatalogProduct[];
+  categories?: string[];
   customers: CustomerProfile[];
   prefillCustomer?: CustomerProfile | null;
   prefillQuote?: PrefillQuoteLine | null;
@@ -46,6 +47,7 @@ export function NewOrderSheet({
   open,
   onClose,
   products,
+  categories = [],
   customers,
   prefillCustomer,
   prefillQuote,
@@ -115,7 +117,7 @@ export function NewOrderSheet({
         {
           productId: "",
           customName: prefillQuote.name,
-          category: prefillQuote.category || "Letreros",
+          category: prefillQuote.category || "Trabajo a medida",
           qty: Math.max(1, prefillQuote.qty),
           unitPrice: Math.max(0, prefillQuote.unitPrice),
           customNote: prefillQuote.customNote,
@@ -200,6 +202,17 @@ export function NewOrderSheet({
     return { p, v };
   };
 
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(["Trabajo a medida", ...categories]);
+    for (const p of products) {
+      if (p.category) set.add(p.category);
+    }
+    for (const l of lines) {
+      if (l.category) set.add(l.category);
+    }
+    return Array.from(set);
+  }, [categories, products, lines]);
+
   const updateLine = (idx: number, patch: Partial<DraftLine>) => {
     setLines((prev) =>
       prev.map((ln, i) => {
@@ -207,9 +220,10 @@ export function NewOrderSheet({
         const next = { ...ln, ...patch };
         if (patch.productId !== undefined) {
           if (patch.productId === "") {
-            // Al cambiar de un producto del catálogo a "Otro / Trabajo especial", limpiar nombre para escribir directo
+            // Al cambiar de un producto del catálogo a "Otro / Trabajo especial", limpiar nombre y categoría
             if (ln.productId !== "") {
               next.customName = "";
+              next.category = "Trabajo a medida";
             }
           } else {
             const { p, v } = resolvePickerKey(patch.productId);
@@ -525,12 +539,26 @@ export function NewOrderSheet({
                       </div>
 
                       {ln.productId === "" && (
-                        <input
-                          className="cb-input h-9 text-[13px]"
-                          placeholder="Nombre del trabajo especial (ej: Placa acrílica 40x30)"
-                          value={ln.customName}
-                          onChange={(e) => updateLine(idx, { customName: e.target.value })}
-                        />
+                        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_170px]">
+                          <input
+                            className="cb-input h-9 text-[13px]"
+                            placeholder="Nombre del trabajo especial (ej: Placa acrílica 40x30)"
+                            value={ln.customName}
+                            onChange={(e) => updateLine(idx, { customName: e.target.value })}
+                          />
+                          <select
+                            aria-label="Categoría del trabajo especial"
+                            className="cb-input h-9 text-[12.5px]"
+                            value={ln.category}
+                            onChange={(e) => updateLine(idx, { category: e.target.value })}
+                          >
+                            {categoryOptions.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       )}
 
                       <div className="grid grid-cols-2 gap-2">
