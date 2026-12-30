@@ -10,6 +10,8 @@ import {
   EyeOff,
   Flame,
   LayoutGrid,
+  Lock,
+  MapPin,
   Pencil,
   Plus,
   Ruler,
@@ -18,6 +20,7 @@ import {
   Star,
   Tag,
   Trash2,
+  Truck,
   X,
 } from "lucide-react";
 import {
@@ -32,6 +35,17 @@ import {
 import { uploadProductImageSmart } from "@/lib/supabase-api";
 import type { PrefillProductFromQuote } from "@/lib/quote-calculator";
 import { FeatureHintTooltip } from "@/components/ui/update-tour-tooltip";
+import {
+  COLOMBIA_DEPARTMENTS,
+  NATIONAL_CARRIER_OPTIONS,
+  getCapitalForDepartment,
+  getCitiesForDepartment,
+  normalizeCityForDepartment,
+  normalizeDepartmentName,
+  resolveMunicipalityInDepartment,
+  type ProductShippingRule,
+  type ProductShippingRulesMap,
+} from "@/lib/shipping-quotes";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -77,9 +91,19 @@ const PRICING_MODE_META: Record<PricingMode, { label: string; desc: string }> = 
 interface ProductsManagerProps {
   products: CatalogProduct[];
   categories: string[];
+  shippingRules?: ProductShippingRulesMap;
+  defaultOriginCity?: string;
+  defaultOriginDepartment?: string;
   prefillProduct?: PrefillProductFromQuote | null;
   onClearPrefillProduct?: () => void;
-  onSaveProduct: (product: CatalogProduct, options?: { isNew?: boolean; notifyCustomers?: boolean }) => void;
+  onSaveProduct: (
+    product: CatalogProduct,
+    options?: {
+      isNew?: boolean;
+      notifyCustomers?: boolean;
+      shippingRule?: ProductShippingRule | null;
+    },
+  ) => void;
   onDeleteProduct: (id: string) => void;
   onToggleActive: (id: string) => void;
   onAddCategory: (name: string) => void;
@@ -121,6 +145,9 @@ function emptyProduct(defaultCat: string): CatalogProduct {
 export function ProductsManager({
   products,
   categories,
+  shippingRules = {},
+  defaultOriginCity = "Girón",
+  defaultOriginDepartment = "Santander",
   prefillProduct,
   onClearPrefillProduct,
   onSaveProduct,
@@ -430,6 +457,32 @@ export function ProductsManager({
                 </p>
               )}
 
+              {(() => {
+                const rule = shippingRules[p.id];
+                if (!rule) return null;
+                const hasCustomOrigin = Boolean(rule.useCustomOrigin && rule.originCity);
+                const hasCarrierFilter = Array.isArray(rule.allowedCarriers) && rule.allowedCarriers.length > 0;
+                if (!hasCustomOrigin && !hasCarrierFilter && !rule.weightKg) return null;
+                return (
+                  <div className="cb-well flex flex-wrap items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px]">
+                    <MapPin size={12} className="flex-none text-[#F75A01]" />
+                    <span className="font-semibold">
+                      {hasCustomOrigin
+                        ? `Sale de ${rule.originCity}${rule.supplierLabel ? ` (${rule.supplierLabel})` : ""}`
+                        : `Sale de ${defaultOriginCity}`}
+                    </span>
+                    {hasCarrierFilter && (
+                      <span className="rounded-full bg-[var(--cb-primary-soft)] px-2 py-px text-[10px] font-bold text-[var(--cb-primary-ink)]">
+                        Solo {rule.allowedCarriers!.join(", ")}
+                      </span>
+                    )}
+                    {rule.weightKg ? (
+                      <span className="cb-faint text-[10.5px]">· {rule.weightKg} kg/u</span>
+                    ) : null}
+                  </div>
+                );
+              })()}
+
               <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--cb-line)] pt-2.5">
                 <button
                   type="button"
@@ -477,12 +530,15 @@ export function ProductsManager({
         open={!!editing}
         isNew={editing?.isNew ?? true}
         initial={editing?.data ?? null}
+        initialShippingRule={editing?.data ? (shippingRules[editing.data.id] ?? null) : null}
+        defaultOriginCity={defaultOriginCity}
+        defaultOriginDepartment={defaultOriginDepartment}
         categories={categories}
         onClose={() => setEditing(null)}
         onAddCategory={onAddCategory}
-        onSave={(prod, notifyCustomers) => {
+        onSave={(prod, notifyCustomers, shippingRule) => {
           const wasNew = Boolean(editing?.isNew);
-          onSaveProduct(prod, { isNew: wasNew, notifyCustomers });
+          onSaveProduct(prod, { isNew: wasNew, notifyCustomers, shippingRule });
           setEditing(null);
           if (!wasNew || !notifyCustomers) {
             toast(wasNew ? `"${prod.name}" añadido a la tienda` : `"${prod.name}" actualizado`);
@@ -498,6 +554,9 @@ function ProductEditorSheet({
   open,
   isNew,
   initial,
+  initialShippingRule,
+  defaultOriginCity,
+  defaultOriginDepartment,
   categories,
   onClose,
   onAddCategory,
@@ -506,16 +565,25 @@ function ProductEditorSheet({
   open: boolean;
   isNew: boolean;
   initial: CatalogProduct | null;
+  initialShippingRule: ProductShippingRule | null;
+  defaultOriginCity: string;
+  defaultOriginDepartment: string;
   categories: string[];
   onClose: () => void;
   onAddCategory: (name: string) => void;
-  onSave: (prod: CatalogProduct, notifyCustomers: boolean) => void;
+  onSave: (prod: CatalogProduct, notifyCustomers: boolean, shippingRule: ProductShippingRule | null) => void;
 }) {
   const [draft, setDraft] = useState<CatalogProduct | null>(initial);
   const [specsText, setSpecsText] = useState("");
   const [quickCat, setQuickCat] = useState("");
   const [uploading, setUploading] = useState(false);
   const [notifyCustomers, setNotifyCustomers] = useState(true);
+  const [useCustomOrigin, setUseCustomOrigin] = useState(false);
+  const [originDept, setOriginDept] = useState("Bogotá D.C.");
+  const [originCity, setOriginCity] = useState("Bogotá");
+  const [supplierLabel, setSupplierLabel] = useState("");
+  const [allowedCarriers, setAllowedCarriers] = useState<string[]>([]);
+  const [unitWeightText, setUnitWeightText] = useState("");
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const realFileRef = useRef<HTMLInputElement>(null);
@@ -525,10 +593,18 @@ function ProductEditorSheet({
       setDraft(initial);
       setSpecsText((initial.specifications || []).join("\n"));
       setNotifyCustomers(isNew);
+      const r = initialShippingRule;
+      setUseCustomOrigin(Boolean(r?.useCustomOrigin && r?.originCity));
+      const dept = normalizeDepartmentName(r?.originDepartment || "Bogotá D.C.");
+      setOriginDept(dept);
+      setOriginCity(normalizeCityForDepartment(dept, r?.originCity || getCapitalForDepartment(dept)));
+      setSupplierLabel(r?.supplierLabel || "");
+      setAllowedCarriers(Array.isArray(r?.allowedCarriers) ? r.allowedCarriers : []);
+      setUnitWeightText(r?.weightKg && r.weightKg > 0 ? String(r.weightKg) : "");
       setErr("");
       setQuickCat("");
     }
-  }, [initial, isNew]);
+  }, [initial, initialShippingRule, isNew]);
 
   const handleUpload = async (file: File | undefined, field: "image" | "realPhoto") => {
     if (!file || !draft) return;
@@ -607,6 +683,24 @@ function ProductEditorSheet({
     const cleanVariants = (draft.variants || []).filter((v) => v.label.trim());
     const minVarPrice = cleanVariants.length ? Math.min(...cleanVariants.map((v) => v.price)) : draft.price;
 
+    const parsedWeight = Number(unitWeightText.replace(",", "."));
+    const cleanWeight = Number.isFinite(parsedWeight) && parsedWeight > 0 ? Math.min(50, parsedWeight) : undefined;
+    const cleanCarriers = allowedCarriers.filter(Boolean);
+    const resolvedOrigin = useCustomOrigin ? resolveMunicipalityInDepartment(originDept, originCity) : null;
+
+    const nextShippingRule: ProductShippingRule | null =
+      useCustomOrigin || cleanCarriers.length > 0 || cleanWeight || supplierLabel.trim()
+        ? {
+            useCustomOrigin,
+            originDepartment: useCustomOrigin ? (resolvedOrigin?.departmentName || originDept) : undefined,
+            originCity: useCustomOrigin ? (resolvedOrigin?.name || originCity) : undefined,
+            originDane: useCustomOrigin ? resolvedOrigin?.dane8 : undefined,
+            allowedCarriers: cleanCarriers.length > 0 ? cleanCarriers : undefined,
+            weightKg: cleanWeight,
+            supplierLabel: useCustomOrigin && supplierLabel.trim() ? supplierLabel.trim() : undefined,
+          }
+        : null;
+
     onSave(
       {
         ...draft,
@@ -618,6 +712,13 @@ function ProductEditorSheet({
         specifications: specs.length ? specs : ["Corte láser de precisión", "Personalizable"],
       },
       isNew && notifyCustomers && draft.active !== false,
+      nextShippingRule,
+    );
+  };
+
+  const toggleAllowedCarrier = (carrierName: string) => {
+    setAllowedCarriers((prev) =>
+      prev.includes(carrierName) ? prev.filter((c) => c !== carrierName) : [...prev, carrierName],
     );
   };
 
@@ -1106,6 +1207,156 @@ function ProductEditorSheet({
                     placeholder={"Corte láser en MDF 3 mm\nBase incluida\nEnvíos a todo Colombia"}
                     value={specsText}
                     onChange={(e) => setSpecsText(e.target.value)}
+                  />
+                </label>
+              </section>
+
+              {/* 7. Origen de envío y transportadoras del proveedor (100% PRIVADO) */}
+              <section className="grid gap-3 border-t border-[var(--cb-line)] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider cb-muted">
+                      <Truck size={13} /> 7. Origen de envío y proveedor
+                    </h3>
+                    <p className="cb-faint text-[11.5px]">
+                      Define desde qué municipio sale este producto y qué transportadoras acepta su proveedor.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--cb-up-soft)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--cb-up)]">
+                    <Lock size={10} /> Privado · invisible al cliente
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUseCustomOrigin(false)}
+                    className={`rounded-2xl p-2.5 text-left transition-all ${
+                      !useCustomOrigin
+                        ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                        : "cb-well hover:bg-[var(--cb-glass-3)]"
+                    }`}
+                  >
+                    <b className="block text-xs font-bold">Taller principal</b>
+                    <span className={`block mt-0.5 text-[10.5px] ${!useCustomOrigin ? "opacity-80" : "cb-faint"}`}>
+                      {defaultOriginCity}, {defaultOriginDepartment}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseCustomOrigin(true)}
+                    className={`rounded-2xl p-2.5 text-left transition-all ${
+                      useCustomOrigin
+                        ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                        : "cb-well hover:bg-[var(--cb-glass-3)]"
+                    }`}
+                  >
+                    <b className="block text-xs font-bold">Otro proveedor / ciudad</b>
+                    <span className={`block mt-0.5 text-[10.5px] ${useCustomOrigin ? "opacity-80" : "cb-faint"}`}>
+                      Ej: Proveedor en Bogotá u otro municipio
+                    </span>
+                  </button>
+                </div>
+
+                {useCustomOrigin && (
+                  <div className="cb-well grid gap-2.5 rounded-2xl p-3 sm:grid-cols-2">
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Departamento de salida</span>
+                      <select
+                        className="cb-input h-9 text-xs"
+                        value={normalizeDepartmentName(originDept)}
+                        onChange={(e) => {
+                          const nextDept = e.target.value;
+                          setOriginDept(nextDept);
+                          setOriginCity(getCapitalForDepartment(nextDept));
+                        }}
+                      >
+                        {COLOMBIA_DEPARTMENTS.map((d) => (
+                          <option key={d.code} value={d.name}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Municipio de salida</span>
+                      <select
+                        className="cb-input h-9 text-xs"
+                        value={normalizeCityForDepartment(originDept, originCity)}
+                        onChange={(e) => setOriginCity(e.target.value)}
+                      >
+                        {getCitiesForDepartment(originDept).map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1 sm:col-span-2">
+                      <span className="cb-muted text-xs font-semibold">Referencia interna de proveedor (opcional)</span>
+                      <input
+                        className="cb-input h-9 text-xs"
+                        placeholder="Ej: Proveedor perfumes Bogotá (solo visible para ti)"
+                        value={supplierLabel}
+                        onChange={(e) => setSupplierLabel(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <div className="grid gap-1.5">
+                  <span className="cb-muted text-xs font-semibold">
+                    Transportadoras habilitadas para este producto
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAllowedCarriers([])}
+                      className={`h-8 rounded-full px-3 text-xs font-semibold transition-colors ${
+                        allowedCarriers.length === 0
+                          ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                          : "cb-well cb-muted hover:text-[var(--cb-text)]"
+                      }`}
+                    >
+                      Todas disponibles
+                    </button>
+                    {NATIONAL_CARRIER_OPTIONS.map((cName) => {
+                      const active = allowedCarriers.includes(cName);
+                      return (
+                        <button
+                          key={cName}
+                          type="button"
+                          onClick={() => toggleAllowedCarrier(cName)}
+                          className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold transition-colors ${
+                            active
+                              ? "bg-[#F75A01] text-white shadow-sm"
+                              : "cb-well cb-muted hover:text-[var(--cb-text)]"
+                          }`}
+                        >
+                          {active && <Check size={12} strokeWidth={2.8} />}
+                          {cName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="cb-faint text-[11px]">
+                    {allowedCarriers.length === 0
+                      ? "El cliente verá todas las transportadoras con cobertura (ordenadas de menor a mayor precio)."
+                      : `Solo se cotizará y mostrará: ${allowedCarriers.join(", ")}.`}
+                  </p>
+                </div>
+
+                <label className="grid gap-1 sm:max-w-[240px]">
+                  <span className="cb-muted text-xs font-semibold">Peso aproximado por unidad (kg, opcional)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="50"
+                    className="cb-input h-9 text-xs"
+                    placeholder="Automático (ej: 0.4 para perfume)"
+                    value={unitWeightText}
+                    onChange={(e) => setUnitWeightText(e.target.value)}
                   />
                 </label>
               </section>

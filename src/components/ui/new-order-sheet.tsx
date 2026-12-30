@@ -307,6 +307,12 @@ export function NewOrderSheet({
       widthCm: pkg.widthCm,
       heightCm: pkg.heightCm,
       declaredValue: Math.max(10000, subtotal || pkg.declaredValue),
+      items: lines.map((l) => ({
+        productId: l.productId ? l.productId.split("::")[0] : undefined,
+        category: l.category,
+        qty: l.qty,
+        unitPrice: l.unitPrice,
+      })),
     });
     setShipLoading(false);
     if (res.ok && res.quotes.length > 0) {

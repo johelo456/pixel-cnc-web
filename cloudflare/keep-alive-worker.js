@@ -921,6 +921,228 @@ async function handleShippingStatus(env) {
   });
 }
 
+const AMB_DANE_SET = new Set(["68001000", "68307000", "68276000", "68547000"]);
+const PRIVATE_RULES_CACHE_TTL_MS = 60 * 1000;
+let privateRulesCache = { at: 0, rules: {}, defaultOrigin: CO_MAJOR_CITIES.giron };
+
+function mapAllowedCarriersToEnviaList(allowedNames) {
+  if (!Array.isArray(allowedNames) || allowedNames.length === 0) {
+    return ENVIA_CARRIERS_CO;
+  }
+  const wanted = new Set(allowedNames.map((n) => normalizeTextKey(n)).filter(Boolean));
+  if (wanted.size === 0) return ENVIA_CARRIERS_CO;
+  const matched = ENVIA_CARRIERS_CO.filter(
+    (c) => wanted.has(normalizeTextKey(c.label)) || wanted.has(normalizeTextKey(c.code)),
+  );
+  return matched.length > 0 ? matched : ENVIA_CARRIERS_CO;
+}
+
+async function fetchPrivateShippingContext(env) {
+  if (Date.now() - privateRulesCache.at < PRIVATE_RULES_CACHE_TTL_MS) {
+    return privateRulesCache;
+  }
+
+  const { url: supabaseUrl, secretKey } = getSupabaseConfig(env);
+  if (!supabaseUrl || !secretKey) {
+    return privateRulesCache;
+  }
+
+  try {
+    const [rulesRes, settingsRes] = await Promise.all([
+      fetch(`${supabaseUrl}/rest/v1/admin_quote_config?id=eq.product_shipping_rules&select=config&limit=1`, {
+        method: "GET",
+        headers: supabaseSecretHeaders(secretKey),
+      }),
+      fetch(`${supabaseUrl}/rest/v1/store_settings?id=eq.default&select=sender&limit=1`, {
+        method: "GET",
+        headers: supabaseSecretHeaders(secretKey),
+      }),
+    ]);
+
+    let rules = {};
+    if (rulesRes.ok) {
+      const rows = await rulesRes.json();
+      const cfg = Array.isArray(rows) ? rows[0]?.config : null;
+      if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) {
+        rules = cfg;
+      }
+    } else {
+      await rulesRes.text();
+    }
+
+    let defaultOrigin = CO_MAJOR_CITIES.giron;
+    if (settingsRes.ok) {
+      const rows = await settingsRes.json();
+      const sender = Array.isArray(rows) ? rows[0]?.sender : null;
+      if (sender?.city) {
+        const resolved = await resolveColombiaLocation(sender.city, sender.department || "Santander");
+        if (resolved) defaultOrigin = resolved;
+      }
+    } else {
+      await settingsRes.text();
+    }
+
+    privateRulesCache = { at: Date.now(), rules, defaultOrigin };
+  } catch {
+    // Keep last known cache on transient error
+  }
+
+  return privateRulesCache;
+}
+
+function estimateGroupPackage(items, rules) {
+  let totalUnits = 0;
+  let estWeight = 0;
+  let maxLen = 20;
+  let maxWid = 15;
+  let totalValue = 0;
+
+  for (const it of items) {
+    const qty = Math.max(1, Number(it?.qty) || 1);
+    const unitPrice = Math.max(0, Number(it?.unitPrice) || 0);
+    const cat = String(it?.category || "").toLowerCase();
+    const rule = it?.productId && rules[it.productId] ? rules[it.productId] : null;
+    totalUnits += qty;
+    totalValue += qty * unitPrice;
+
+    const dims = String(it?.dimensions || "")
+      .match(/\d+/g)
+      ?.map(Number)
+      .filter((n) => n >= 5 && n <= 120) || [];
+    if (dims.length >= 2) {
+      maxLen = Math.max(maxLen, Math.min(80, Math.max(dims[0], dims[1]) + 4));
+      maxWid = Math.max(maxWid, Math.min(60, Math.min(dims[0], dims[1]) + 4));
+    } else if (dims.length === 1) {
+      maxLen = Math.max(maxLen, Math.min(60, dims[0] + 4));
+    }
+
+    if (rule?.weightKg && Number(rule.weightKg) > 0) {
+      estWeight += qty * Number(rule.weightKg);
+    } else if (cat.includes("letrer") || cat.includes("portarretrato")) {
+      estWeight += qty * 0.55;
+      maxLen = Math.max(maxLen, 38);
+      maxWid = Math.max(maxWid, 28);
+    } else if (cat.includes("cartulina")) {
+      estWeight += qty * 0.25;
+      maxLen = Math.max(maxLen, 32);
+      maxWid = Math.max(maxWid, 24);
+    } else if (cat.includes("llaver")) {
+      estWeight += qty * 0.04;
+    } else if (cat.includes("rosa") || cat.includes("madre")) {
+      estWeight += qty * 0.09;
+      maxLen = Math.max(maxLen, 22);
+      maxWid = Math.max(maxWid, 16);
+    } else {
+      estWeight += qty * 0.18;
+    }
+  }
+
+  const weightKg = Math.max(1, Math.min(50, Math.ceil(estWeight + 0.2)));
+  let heightCm = 10;
+  if (totalUnits > 60) heightCm = 28;
+  else if (totalUnits > 25) heightCm = 22;
+  else if (totalUnits > 10) heightCm = 16;
+  else if (totalUnits > 4) heightCm = 12;
+
+  const declaredValue = Math.max(
+    10000,
+    Math.min(5000000, Math.round((totalValue || 30000) / 5000) * 5000),
+  );
+
+  return {
+    weightKg,
+    lengthCm: Math.round(maxLen),
+    widthCm: Math.round(maxWid),
+    heightCm,
+    declaredValue,
+  };
+}
+
+async function quoteSingleCarrier(apiKey, originLoc, destLoc, pkg, carrierMeta) {
+  const cacheKey = `${originLoc.dane}>${destLoc.dane}|${carrierMeta.code}|${pkg.weightKg}|${pkg.lengthCm}x${pkg.widthCm}x${pkg.heightCm}|${pkg.declaredValue}`;
+  const hit = quoteMemoryCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < QUOTE_CACHE_TTL_MS) {
+    return { quote: hit.quote, cached: true };
+  }
+
+  const body = {
+    origin: {
+      name: "PIXEL CNC",
+      company: "PIXEL CNC",
+      email: "taller@pixelcnc.co",
+      phone: "3000000000",
+      street: "Centro",
+      number: "S/N",
+      district: "Centro",
+      city: originLoc.dane,
+      state: originLoc.state,
+      country: "CO",
+      postalCode: "000",
+      identificationNumber: "1098000000",
+    },
+    destination: {
+      name: "Cliente PIXEL CNC",
+      company: "",
+      email: "cliente@pixelcnc.co",
+      phone: "3150000000",
+      street: "Calle Principal",
+      number: "S/N",
+      district: "Centro",
+      city: destLoc.dane,
+      state: destLoc.state,
+      country: "CO",
+      postalCode: "000",
+      identificationNumber: "1098000001",
+    },
+    packages: [
+      {
+        content: "Productos comerciales",
+        amount: 1,
+        type: "box",
+        weight: pkg.weightKg,
+        insurance: 0,
+        declaredValue: pkg.declaredValue,
+        weightUnit: "KG",
+        lengthUnit: "CM",
+        dimensions: { length: pkg.lengthCm, width: pkg.widthCm, height: pkg.heightCm },
+      },
+    ],
+    shipment: { carrier: carrierMeta.code, type: 1 },
+    settings: { currency: "COP" },
+  };
+
+  try {
+    const res = await fetch("https://api.envia.com/ship/rate/", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      await res.text();
+      return { quote: null, cached: false };
+    }
+    const json = await res.json();
+    if (json?.meta === "error" || !Array.isArray(json?.data)) {
+      return { quote: null, cached: false };
+    }
+    const best = pickBestDoorToDoorRate(carrierMeta, json.data);
+    if (best) {
+      if (quoteMemoryCache.size > 400) {
+        const oldestKey = quoteMemoryCache.keys().next().value;
+        if (oldestKey) quoteMemoryCache.delete(oldestKey);
+      }
+      quoteMemoryCache.set(cacheKey, { at: Date.now(), quote: best });
+    }
+    return { quote: best, cached: false };
+  } catch {
+    return { quote: null, cached: false };
+  }
+}
+
 async function handleShippingQuote(request, env) {
   const apiKey = (env.ENVIA_API_KEY || "").trim();
   if (!apiKey) {
@@ -943,12 +1165,12 @@ async function handleShippingQuote(request, env) {
     return jsonResponse({ ok: false, error: "invalid_json", quotes: [] }, 400);
   }
 
-  const originCityRaw = typeof body?.originCity === "string" && body.originCity.trim() ? body.originCity.trim() : "Girón";
-  const originDeptRaw = typeof body?.originDepartment === "string" && body.originDepartment.trim() ? body.originDepartment.trim() : "Santander";
-  const originDaneRaw = typeof body?.originDane === "string" && /^\d{8}$/.test(body.originDane.trim()) ? body.originDane.trim() : null;
   const destCityRaw = typeof body?.destinationCity === "string" ? body.destinationCity.trim() : "";
   const destDeptRaw = typeof body?.destinationDepartment === "string" ? body.destinationDepartment.trim() : "";
-  const destDaneRaw = typeof body?.destinationDane === "string" && /^\d{8}$/.test(body.destinationDane.trim()) ? body.destinationDane.trim() : null;
+  const destDaneRaw =
+    typeof body?.destinationDane === "string" && /^\d{8}$/.test(body.destinationDane.trim())
+      ? body.destinationDane.trim()
+      : null;
 
   if (!destCityRaw || destCityRaw.length < 2) {
     return jsonResponse(
@@ -957,19 +1179,12 @@ async function handleShippingQuote(request, env) {
     );
   }
 
-  const originStateDirect = originDaneRaw ? resolveColombiaStateCode(originDeptRaw) : null;
   const destStateDirect = destDaneRaw ? resolveColombiaStateCode(destDeptRaw) : null;
-
-  const [originLoc, destLoc] = await Promise.all([
-    originDaneRaw && originStateDirect
-      ? Promise.resolve({ city: originCityRaw, state: originStateDirect, dane: originDaneRaw })
-      : resolveColombiaLocation(originCityRaw, originDeptRaw),
+  const destLoc =
     destDaneRaw && destStateDirect
-      ? Promise.resolve({ city: destCityRaw, state: destStateDirect, dane: destDaneRaw })
-      : resolveColombiaLocation(destCityRaw, destDeptRaw),
-  ]);
+      ? { city: destCityRaw, state: destStateDirect, dane: destDaneRaw }
+      : await resolveColombiaLocation(destCityRaw, destDeptRaw);
 
-  const safeOrigin = originLoc || CO_MAJOR_CITIES.giron;
   if (!destLoc) {
     return jsonResponse(
       {
@@ -983,118 +1198,205 @@ async function handleShippingQuote(request, env) {
     );
   }
 
-  const weightKg = Math.max(1, Math.min(50, Math.ceil(Number(body?.weightKg) || 1)));
-  const lengthCm = Math.max(5, Math.min(120, Math.round(Number(body?.lengthCm) || 20)));
-  const widthCm = Math.max(5, Math.min(120, Math.round(Number(body?.widthCm) || 15)));
-  const heightCm = Math.max(2, Math.min(120, Math.round(Number(body?.heightCm) || 10)));
-  const declaredValue = Math.max(10000, Math.min(5000000, Math.round((Number(body?.declaredValue) || 30000) / 5000) * 5000));
+  const rawItems = Array.isArray(body?.items) ? body.items : [];
+  const privateCtx = await fetchPrivateShippingContext(env);
+  const rules = privateCtx.rules || {};
 
-  const cacheKey = `${safeOrigin.dane}>${destLoc.dane}|${weightKg}|${lengthCm}x${widthCm}x${heightCm}|${declaredValue}`;
-  const cached = quoteMemoryCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < QUOTE_CACHE_TTL_MS) {
-    return jsonResponse({ ...cached.payload, cached: true }, 200);
+  // Determinar origen por defecto (override opcional del admin o taller en store_settings)
+  const originCityOverride = typeof body?.originCity === "string" && body.originCity.trim() ? body.originCity.trim() : null;
+  const originDeptOverride = typeof body?.originDepartment === "string" && body.originDepartment.trim() ? body.originDepartment.trim() : null;
+  const originDaneOverride =
+    typeof body?.originDane === "string" && /^\d{8}$/.test(body.originDane.trim())
+      ? body.originDane.trim()
+      : null;
+
+  let defaultOrigin = privateCtx.defaultOrigin || CO_MAJOR_CITIES.giron;
+  if (originCityOverride || originDaneOverride) {
+    const st = originDaneOverride ? resolveColombiaStateCode(originDeptOverride || "Santander") : null;
+    const resolvedOverride =
+      originDaneOverride && st
+        ? { city: originCityOverride || "Origen", state: st, dane: originDaneOverride }
+        : await resolveColombiaLocation(originCityOverride || "Girón", originDeptOverride || "Santander");
+    if (resolvedOverride) defaultOrigin = resolvedOverride;
   }
 
-  const basePayload = {
-    origin: {
-      name: "PIXEL CNC",
-      company: "PIXEL CNC",
-      email: "taller@pixelcnc.co",
-      phone: "3000000000",
-      street: "Centro",
-      number: "S/N",
-      district: "Centro",
-      city: safeOrigin.dane,
-      state: safeOrigin.state,
-      country: "CO",
-      postalCode: "000",
-      identificationNumber: "1098000000",
-    },
-    destination: {
-      name: "Cliente PIXEL CNC",
-      company: "",
-      email: "cliente@pixelcnc.co",
-      phone: "3150000000",
-      street: "Calle Principal",
-      number: "S/N",
-      district: "Centro",
-      city: destLoc.dane,
-      state: destLoc.state,
-      country: "CO",
-      postalCode: "000",
-      identificationNumber: "1098000001",
-    },
-    packages: [
-      {
-        content: "Artesanias y corte laser MDF",
-        amount: 1,
-        type: "box",
-        weight: weightKg,
-        insurance: 0,
-        declaredValue,
-        weightUnit: "KG",
-        lengthUnit: "CM",
-        dimensions: { length: lengthCm, width: widthCm, height: heightCm },
-      },
-    ],
-    settings: { currency: "COP" },
-  };
+  // Construir grupos físicos de despacho por origen + transportadoras compatibles
+  const groups = [];
 
-  const results = await Promise.all(
-    ENVIA_CARRIERS_CO.map(async (carrierMeta) => {
-      try {
-        const res = await fetch("https://api.envia.com/ship/rate/", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify({
-            ...basePayload,
-            shipment: { carrier: carrierMeta.code, type: 1 },
-          }),
-        });
-        if (!res.ok) {
-          await res.text();
-          return null;
+  if (rawItems.length > 0) {
+    for (const item of rawItems) {
+      const rule = item?.productId && rules[item.productId] ? rules[item.productId] : null;
+      let itemOrigin = defaultOrigin;
+
+      if (rule?.useCustomOrigin && (rule.originDane || rule.originCity)) {
+        const ruleState = rule.originDepartment ? resolveColombiaStateCode(rule.originDepartment) : null;
+        if (rule.originDane && /^\d{8}$/.test(String(rule.originDane)) && ruleState) {
+          itemOrigin = {
+            city: String(rule.originCity || "Origen"),
+            state: ruleState,
+            dane: String(rule.originDane),
+          };
+        } else if (rule.originCity) {
+          const resolved = await resolveColombiaLocation(rule.originCity, rule.originDepartment || "");
+          if (resolved) itemOrigin = resolved;
         }
-        const json = await res.json();
-        if (json?.meta === "error" || !Array.isArray(json?.data)) return null;
-        return pickBestDoorToDoorRate(carrierMeta, json.data);
-      } catch {
-        return null;
       }
+
+      const itemCarriers = mapAllowedCarriersToEnviaList(rule?.allowedCarriers);
+      const restrictedCarriers = Array.isArray(rule?.allowedCarriers) && rule.allowedCarriers.length > 0;
+      const itemCodesSet = new Set(itemCarriers.map((c) => c.code));
+
+      // Intentar agrupar con otro despacho que salga del MISMO municipio y comparta transportadora
+      let merged = false;
+      for (const g of groups) {
+        if (g.origin.dane !== itemOrigin.dane) continue;
+        const intersection = g.carriers.filter((c) => itemCodesSet.has(c.code));
+        if (intersection.length > 0) {
+          g.items.push(item);
+          g.carriers = intersection;
+          g.restrictedCarriers = g.restrictedCarriers || restrictedCarriers;
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) {
+        groups.push({
+          origin: itemOrigin,
+          items: [item],
+          carriers: itemCarriers,
+          restrictedCarriers,
+        });
+      }
+    }
+  } else {
+    // Modo directo (cotización manual sin lista de ítems)
+    const weightKg = Math.max(1, Math.min(50, Math.ceil(Number(body?.weightKg) || 1)));
+    const lengthCm = Math.max(5, Math.min(120, Math.round(Number(body?.lengthCm) || 20)));
+    const widthCm = Math.max(5, Math.min(120, Math.round(Number(body?.widthCm) || 15)));
+    const heightCm = Math.max(2, Math.min(120, Math.round(Number(body?.heightCm) || 10)));
+    const declaredValue = Math.max(
+      10000,
+      Math.min(5000000, Math.round((Number(body?.declaredValue) || 30000) / 5000) * 5000),
+    );
+    const carriers = mapAllowedCarriersToEnviaList(body?.allowedCarriers);
+    groups.push({
+      origin: defaultOrigin,
+      items: [],
+      pkgOverride: { weightKg, lengthCm, widthCm, heightCm, declaredValue },
+      carriers,
+      restrictedCarriers: Array.isArray(body?.allowedCarriers) && body.allowedCarriers.length > 0,
+    });
+  }
+
+  let allCached = true;
+  const requestedMinWeight = Number(body?.weightKg) > 0 ? Math.min(50, Math.ceil(Number(body.weightKg))) : 0;
+  const groupQuoteResults = await Promise.all(
+    groups.map(async (g) => {
+      const basePkg = g.pkgOverride || estimateGroupPackage(g.items, rules);
+      const pkg =
+        groups.length === 1 && requestedMinWeight > basePkg.weightKg
+          ? { ...basePkg, weightKg: requestedMinWeight }
+          : basePkg;
+      const perCarrier = await Promise.all(
+        g.carriers.map((c) => quoteSingleCarrier(apiKey, g.origin, destLoc, pkg, c)),
+      );
+      for (const r of perCarrier) {
+        if (!r.cached) allCached = false;
+      }
+      const quotes = perCarrier
+        .map((r) => r.quote)
+        .filter(Boolean)
+        .sort((a, b) => a.totalPrice - b.totalPrice);
+      return { group: g, quotes };
     }),
   );
 
-  const quotes = results
-    .filter(Boolean)
+  let finalQuotes = [];
+
+  if (groupQuoteResults.length === 1) {
+    finalQuotes = groupQuoteResults[0].quotes;
+  } else {
+    // Carrito multi-origen: combinar fletes de los distintos despachos sin revelar ciudades de origen
+    const allHaveCoverage = groupQuoteResults.every((gr) => gr.quotes.length > 0);
+    if (allHaveCoverage) {
+      const carrierMaps = groupQuoteResults.map((gr) => new Map(gr.quotes.map((q) => [q.carrierCode, q])));
+      const commonCodes = Array.from(carrierMaps[0].keys()).filter((code) =>
+        carrierMaps.every((m) => m.has(code)),
+      );
+
+      if (commonCodes.length > 0) {
+        finalQuotes = commonCodes.map((code) => {
+          const picked = carrierMaps.map((m) => m.get(code));
+          const first = picked[0];
+          const maxDays = picked.reduce((mx, q) => Math.max(mx, Number(q.deliveryDays) || 0), 0);
+          const longestEst =
+            picked.slice().sort((a, b) => (Number(b.deliveryDays) || 0) - (Number(a.deliveryDays) || 0))[0]
+              ?.deliveryEstimate || first.deliveryEstimate;
+          return {
+            carrierCode: first.carrierCode,
+            carrierName: first.carrierName,
+            service: first.service,
+            serviceLabel: first.serviceLabel,
+            totalPrice: picked.reduce((s, q) => s + q.totalPrice, 0),
+            basePrice: picked.reduce((s, q) => s + q.basePrice, 0),
+            insurance: picked.reduce((s, q) => s + q.insurance, 0),
+            currency: "COP",
+            deliveryEstimate: longestEst,
+            deliveryDays: maxDays || null,
+          };
+        });
+      } else {
+        // Proveedores con transportadoras distintas: sumar la mejor tarifa permitida de cada despacho
+        const cheapestPerGroup = groupQuoteResults.map((gr) => gr.quotes[0]);
+        const carrierNames = Array.from(new Set(cheapestPerGroup.map((q) => q.carrierName)));
+        const maxDays = cheapestPerGroup.reduce((mx, q) => Math.max(mx, Number(q.deliveryDays) || 0), 0);
+        const longestEst =
+          cheapestPerGroup.slice().sort((a, b) => (Number(b.deliveryDays) || 0) - (Number(a.deliveryDays) || 0))[0]
+            ?.deliveryEstimate || "2-4 días hábiles";
+        finalQuotes = [
+          {
+            carrierCode: "combined",
+            carrierName: carrierNames.join(" + "),
+            service: "combined",
+            serviceLabel: `Envío combinado (${carrierNames.join(" + ")})`,
+            totalPrice: cheapestPerGroup.reduce((s, q) => s + q.totalPrice, 0),
+            basePrice: cheapestPerGroup.reduce((s, q) => s + q.basePrice, 0),
+            insurance: cheapestPerGroup.reduce((s, q) => s + q.insurance, 0),
+            currency: "COP",
+            deliveryEstimate: longestEst,
+            deliveryDays: maxDays || null,
+          },
+        ];
+      }
+    }
+  }
+
+  finalQuotes = finalQuotes
     .sort((a, b) => a.totalPrice - b.totalPrice)
     .map((q, idx) => ({ ...q, recommended: idx === 0 }));
 
-  const responsePayload = {
-    ok: quotes.length > 0,
-    configured: true,
-    origin: safeOrigin,
-    destination: destLoc,
-    package: { weightKg, lengthCm, widthCm, heightCm, declaredValue },
-    quotes,
-    message:
-      quotes.length === 0
-        ? `No hubo cobertura automática para ${destLoc.city}. Puedes continuar y coordinamos el envío por WhatsApp.`
-        : undefined,
-  };
+  // Domicilio local SOLO si el destino Y el 100% de los productos salen del Área Metropolitana de Bucaramanga sin restricción de transportadora
+  const allowLocalMetroDelivery =
+    AMB_DANE_SET.has(destLoc.dane) &&
+    groups.every((g) => AMB_DANE_SET.has(g.origin.dane) && !g.restrictedCarriers);
 
-  if (quotes.length > 0) {
-    if (quoteMemoryCache.size > 200) {
-      const oldestKey = quoteMemoryCache.keys().next().value;
-      if (oldestKey) quoteMemoryCache.delete(oldestKey);
-    }
-    quoteMemoryCache.set(cacheKey, { at: Date.now(), payload: responsePayload });
-  }
-
-  return jsonResponse(responsePayload, 200);
+  // IMPORTANTE: Nunca devolver ciudad de origen ni proveedor en la respuesta pública
+  return jsonResponse(
+    {
+      ok: finalQuotes.length > 0,
+      configured: true,
+      cached: allCached && finalQuotes.length > 0,
+      destination: destLoc,
+      allowLocalMetroDelivery,
+      shipmentGroups: groups.length,
+      quotes: finalQuotes,
+      message:
+        finalQuotes.length === 0
+          ? `No hubo cobertura automática para ${destLoc.city}. Puedes continuar y coordinamos el envío por WhatsApp.`
+          : undefined,
+    },
+    200,
+  );
 }
 
 export default {

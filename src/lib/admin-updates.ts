@@ -22,20 +22,20 @@ export interface AdminUpdateStep {
  * Cambia este identificador cada vez que publiques una actualización nueva:
  * al iniciar sesión en /admin, el recorrido de tutoriales se mostrará automáticamente 1 vez.
  */
-export const CURRENT_ADMIN_RELEASE = "v2.3-2026-12";
-export const CURRENT_RELEASE_LABEL = "Actualización v2.3";
+export const CURRENT_ADMIN_RELEASE = "v2.4-2026-12";
+export const CURRENT_RELEASE_LABEL = "Actualización v2.4";
 
 const SEEN_RELEASE_KEY = "pixel_cnc_seen_admin_release_v1";
 
 export const ADMIN_UPDATE_TOUR: AdminUpdateStep[] = [
   {
     id: "shipping-quotes",
-    badge: "Envíos Colombia en vivo",
-    title: "Cotización real de envíos con Envia.com",
+    badge: "Envíos Multi-Proveedor",
+    title: "Origen y transportadoras privadas por producto",
     description:
-      "Ahora tanto la tienda web como tus pedidos manuales consultan tarifas reales en COP y días de entrega con Inter Rapidísimo, Servientrega, Coordinadora y TCC según el municipio de destino.",
-    tip: "En Nuevo pedido o al Editar un pedido, pulsa «Cotizar real» para aplicar la transportadora y el valor exacto en 1 toque.",
-    targetView: "orders",
+      "Al crear o editar un producto en Productos (Sección 7), ahora defines desde qué municipio de Colombia sale y qué transportadoras acepta su proveedor (ej: solo Inter Rapidísimo desde Bogotá). El cliente nunca ve el origen, solo el costo real a su ciudad.",
+    tip: "Si el carrito mezcla productos de dos ciudades distintas, el sistema calcula y suma ambos despachos automáticamente.",
+    targetView: "products",
     illustration: "shipping-quotes",
   },
   {

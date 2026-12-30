@@ -110,9 +110,13 @@ import {
   fetchLiveShippingQuotes,
   getCapitalForDepartment,
   getCitiesForDepartment,
+  loadLocalProductShippingRules,
   normalizeCityForDepartment,
   normalizeDepartmentName,
+  saveLocalProductShippingRules,
   type CarrierQuote,
+  type ProductShippingRule,
+  type ProductShippingRulesMap,
 } from "@/lib/shipping-quotes";
 import {
   AUTH_SESSION_KEY,
@@ -156,7 +160,9 @@ import {
   fetchAdminDataFromCloud,
   getSupabaseAdminSession,
   listAdminPushSubscriptionsCloud,
+  loadProductShippingRulesFromCloud,
   loadQuoteConfigFromCloud,
+  saveProductShippingRulesToCloud,
   saveQuoteConfigToCloud,
   saveStoreSettingsCloud,
   seedDemoOrdersToCloud,
@@ -2885,6 +2891,12 @@ function OrderSheet({
       widthCm: pkg.widthCm,
       heightCm: pkg.heightCm,
       declaredValue: Math.max(10000, draftSubtotal || pkg.declaredValue),
+      items: draftLines.map((l) => ({
+        productId: l.productKey ? l.productKey.split("::")[0] : undefined,
+        category: l.category,
+        qty: l.qty,
+        unitPrice: l.unitPrice,
+      })),
     });
     setEditShipLoading(false);
     if (res.ok && res.quotes.length > 0) {
@@ -3709,6 +3721,7 @@ export default function CorbelDashboard({
   const [prefillQuote, setPrefillQuote] = useState<PrefillQuoteLine | null>(null);
   const [prefillProduct, setPrefillProduct] = useState<PrefillProductFromQuote | null>(null);
   const [quoteConfig, setQuoteConfig] = useState<QuoteCalculatorConfig>(DEFAULT_QUOTE_CONFIG);
+  const [productShippingRules, setProductShippingRules] = useState<ProductShippingRulesMap>({});
   const quoteSaveTimerRef = useRef<number | null>(null);
   const [editCust, setEditCust] = useState<{ data: CustomerProfile; isNew: boolean } | null>(null);
   const [bell, setBell] = useState(false);
@@ -3807,6 +3820,7 @@ export default function CorbelDashboard({
     setCategories(saved.categories);
     setAdminAuth(saved.adminAuth);
     setQuoteConfig(loadLocalQuoteConfig());
+    setProductShippingRules(loadLocalProductShippingRules());
     if (saved.theme) setTheme(saved.theme);
     if (saved.palette) setPalette(saved.palette);
 
@@ -3898,6 +3912,12 @@ export default function CorbelDashboard({
         if (remoteCfg) {
           setQuoteConfig(remoteCfg);
           saveLocalQuoteConfig(remoteCfg);
+        }
+      });
+      void loadProductShippingRulesFromCloud().then((remoteRules) => {
+        if (remoteRules) {
+          setProductShippingRules(remoteRules);
+          saveLocalProductShippingRules(remoteRules);
         }
       });
       unsubscribe = subscribeToCloudOrders((info) => {
@@ -4122,12 +4142,26 @@ export default function CorbelDashboard({
 
   const handleSaveProduct = (
     prod: CatalogProduct,
-    options?: { isNew?: boolean; notifyCustomers?: boolean },
+    options?: {
+      isNew?: boolean;
+      notifyCustomers?: boolean;
+      shippingRule?: ProductShippingRule | null;
+    },
   ) => {
     setProducts((ps) => {
       const exists = ps.some((x) => x.id === prod.id);
       return exists ? ps.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...ps];
     });
+    if (options && "shippingRule" in options) {
+      setProductShippingRules((prev) => {
+        const next = { ...prev };
+        if (options.shippingRule) next[prod.id] = options.shippingRule;
+        else delete next[prod.id];
+        saveLocalProductShippingRules(next);
+        if (cloudConnectedRef.current) void saveProductShippingRulesToCloud(next);
+        return next;
+      });
+    }
     if (cloudConnectedRef.current) {
       void upsertProductCloud(prod).then(async () => {
         if (options?.isNew && options?.notifyCustomers && prod.active !== false) {
@@ -4152,6 +4186,14 @@ export default function CorbelDashboard({
 
   const handleDeleteProduct = (id: string) => {
     setProducts((ps) => ps.filter((x) => x.id !== id));
+    setProductShippingRules((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      saveLocalProductShippingRules(next);
+      if (cloudConnectedRef.current) void saveProductShippingRulesToCloud(next);
+      return next;
+    });
     if (cloudConnectedRef.current) void deleteProductCloud(id);
   };
 
@@ -4642,6 +4684,9 @@ export default function CorbelDashboard({
                   <ProductsManager
                     products={products}
                     categories={categories}
+                    shippingRules={productShippingRules}
+                    defaultOriginCity={sender.city}
+                    defaultOriginDepartment={sender.department}
                     prefillProduct={prefillProduct}
                     onClearPrefillProduct={() => setPrefillProduct(null)}
                     onSaveProduct={handleSaveProduct}

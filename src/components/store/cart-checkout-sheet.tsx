@@ -37,7 +37,6 @@ import { loadPixelStore, nextOrderNumberFrom } from "@/lib/store-sync";
 import { submitWebOrderToCloud } from "@/lib/supabase-api";
 import {
   COLOMBIA_DEPARTMENTS,
-  estimatePackageFromItems,
   fetchLiveShippingQuotes,
   getCapitalForDepartment,
   getCitiesForDepartment,
@@ -98,6 +97,7 @@ export function CartCheckoutSheet({
   const [shippingLoading, setShippingLoading] = useState(false);
   const [shippingMessage, setShippingMessage] = useState("");
   const [shippingLive, setShippingLive] = useState(false);
+  const [allowLocalDelivery, setAllowLocalDelivery] = useState(false);
   const [quoteReloadTick, setQuoteReloadTick] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState(PAYMENTS[0] ?? "Nequi");
   const [notes, setNotes] = useState("");
@@ -134,39 +134,23 @@ export function CartCheckoutSheet({
   const subtotal = items.reduce((s, it) => s + unitPriceFor(it.product, it.qty, it.variant) * it.qty, 0);
   const totalUnits = items.reduce((s, it) => s + it.qty, 0);
 
-  const packageEstimate = useMemo(
-    () =>
-      estimatePackageFromItems(
-        items.map((it) => ({
-          category: it.product.category,
-          dimensions: it.variant?.dimensions || it.product.dimensions,
-          qty: it.qty,
-          unitPrice: unitPriceFor(it.product, it.qty, it.variant),
-        })),
-      ),
-    [items],
-  );
-
   const citySuggestions = useMemo(() => getCitiesForDepartment(department), [department]);
 
-  const isLocalMetroArea = useMemo(() => {
-    const cleanCity = city
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .trim();
-    return (
-      normalizeDepartmentName(department) === "Santander" &&
-      ["bucaramanga", "giron", "floridablanca", "piedecuesta"].includes(cleanCity)
-    );
-  }, [city, department]);
+  const quoteItemsKey = useMemo(
+    () =>
+      items
+        .map((it) => `${it.product.id}:${it.qty}:${unitPriceFor(it.product, it.qty, it.variant)}`)
+        .join("|"),
+    [items],
+  );
 
   useEffect(() => {
     if (!open || showReceipt || deliveryType !== "envio" || items.length === 0) return;
     const trimmedCity = city.trim();
-    if (trimmedCity.length < 3) {
+    if (trimmedCity.length < 2) {
       setShippingQuotes([]);
       setShippingLive(false);
+      setAllowLocalDelivery(false);
       setShippingMessage("");
       return;
     }
@@ -177,27 +161,30 @@ export function CartCheckoutSheet({
       setShippingMessage("");
       const res = await fetchLiveShippingQuotes(
         {
-          originCity: sender.city || "Girón",
-          originDepartment: sender.department || "Santander",
           destinationCity: trimmedCity,
           destinationDepartment: department || "Santander",
-          weightKg: packageEstimate.weightKg,
-          lengthCm: packageEstimate.lengthCm,
-          widthCm: packageEstimate.widthCm,
-          heightCm: packageEstimate.heightCm,
-          declaredValue: packageEstimate.declaredValue,
+          items: items.map((it) => ({
+            productId: it.product.id,
+            category: it.product.category,
+            dimensions: it.variant?.dimensions || it.product.dimensions,
+            qty: it.qty,
+            unitPrice: unitPriceFor(it.product, it.qty, it.variant),
+          })),
         },
         controller.signal,
       );
       if (controller.signal.aborted) return;
       setShippingLoading(false);
 
+      const canLocal = Boolean(res.allowLocalMetroDelivery);
+      setAllowLocalDelivery(canLocal);
+
       if (res.ok && res.quotes.length > 0) {
         setShippingQuotes(res.quotes);
         setShippingLive(true);
         setShippingMessage("");
         setCarrier((prevCarrier) => {
-          if (prevCarrier === "Domicilio local" && isLocalMetroArea) {
+          if (prevCarrier === "Domicilio local" && canLocal) {
             setShippingCost(10000);
             return prevCarrier;
           }
@@ -224,17 +211,10 @@ export function CartCheckoutSheet({
     open,
     showReceipt,
     deliveryType,
-    items.length,
+    items,
+    quoteItemsKey,
     city,
     department,
-    sender.city,
-    sender.department,
-    packageEstimate.weightKg,
-    packageEstimate.lengthCm,
-    packageEstimate.widthCm,
-    packageEstimate.heightCm,
-    packageEstimate.declaredValue,
-    isLocalMetroArea,
     quoteReloadTick,
   ]);
 
@@ -772,8 +752,8 @@ export function CartCheckoutSheet({
                                 </span>
                                 <span className="block text-[10.5px] font-medium text-[#63676c]">
                                   {shippingLive
-                                    ? `Tarifas reales a ${city.trim()} · Empaque ~${packageEstimate.weightKg} kg`
-                                    : `Envío desde ${sender.city || "Girón"} · Empaque ~${packageEstimate.weightKg} kg`}
+                                    ? `Tarifas de envío a ${city.trim()} (${normalizeDepartmentName(department)})`
+                                    : `Cotización de envío a ${city.trim() || "tu ciudad"}`}
                                 </span>
                               </div>
                               <button
@@ -851,7 +831,7 @@ export function CartCheckoutSheet({
                                   );
                                 })}
 
-                                {isLocalMetroArea && (
+                                {allowLocalDelivery && (
                                   <button
                                     type="button"
                                     onClick={() => {

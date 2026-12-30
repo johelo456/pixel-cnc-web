@@ -99,7 +99,51 @@ export function normalizeCityForDepartment(departmentName: string, cityName: str
   return match ? match.name : getCapitalForDepartment(departmentName);
 }
 
+export const NATIONAL_CARRIER_OPTIONS = [
+  "Inter Rapidísimo",
+  "Servientrega",
+  "Coordinadora",
+  "TCC",
+  "Envía",
+] as const;
+
+export interface ProductShippingRule {
+  useCustomOrigin?: boolean;
+  originDepartment?: string;
+  originCity?: string;
+  originDane?: string;
+  allowedCarriers?: string[]; // vacío o undefined = todas las transportadoras
+  weightKg?: number;
+  supplierLabel?: string;
+}
+
+export type ProductShippingRulesMap = Record<string, ProductShippingRule>;
+
+const LOCAL_SHIPPING_RULES_KEY = "pixel_cnc_product_shipping_rules_v1";
+
+export function loadLocalProductShippingRules(): ProductShippingRulesMap {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SHIPPING_RULES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as ProductShippingRulesMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalProductShippingRules(rules: ProductShippingRulesMap): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_SHIPPING_RULES_KEY, JSON.stringify(rules));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export interface ShippingQuoteItemInput {
+  productId?: string;
   category?: string;
   dimensions?: string;
   qty: number;
@@ -198,11 +242,13 @@ export interface ShippingQuoteRequest {
   destinationCity: string;
   destinationDepartment: string;
   destinationDane?: string;
-  weightKg: number;
-  lengthCm: number;
-  widthCm: number;
-  heightCm: number;
-  declaredValue: number;
+  weightKg?: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+  declaredValue?: number;
+  items?: ShippingQuoteItemInput[];
+  allowedCarriers?: string[];
 }
 
 export interface ShippingQuoteResponse {
@@ -211,7 +257,8 @@ export interface ShippingQuoteResponse {
   error?: string;
   message?: string;
   cached?: boolean;
-  origin?: { city: string; state: string; dane: string };
+  allowLocalMetroDelivery?: boolean;
+  shipmentGroups?: number;
   destination?: { city: string; state: string; dane: string };
   quotes: CarrierQuote[];
 }
@@ -221,11 +268,13 @@ export async function fetchLiveShippingQuotes(
   signal?: AbortSignal,
 ): Promise<ShippingQuoteResponse> {
   try {
-    // Enriquecer automáticamente con códigos DANE oficiales del catálogo DIVIPOLA
-    const originResolved = resolveMunicipalityInDepartment(
-      payload.originDepartment || "Santander",
-      payload.originCity || "Girón",
-    );
+    const originResolved =
+      payload.originCity || payload.originDepartment
+        ? resolveMunicipalityInDepartment(
+            payload.originDepartment || "Santander",
+            payload.originCity || "Girón",
+          )
+        : null;
     const destResolved = resolveMunicipalityInDepartment(
       payload.destinationDepartment,
       payload.destinationCity,
@@ -233,8 +282,8 @@ export async function fetchLiveShippingQuotes(
 
     const enrichedPayload: ShippingQuoteRequest = {
       ...payload,
-      originCity: originResolved?.name || payload.originCity || "Girón",
-      originDepartment: originResolved?.departmentName || payload.originDepartment || "Santander",
+      originCity: originResolved?.name || payload.originCity,
+      originDepartment: originResolved?.departmentName || payload.originDepartment,
       originDane: payload.originDane || originResolved?.dane8,
       destinationCity: destResolved?.name || payload.destinationCity,
       destinationDepartment: destResolved?.departmentName || payload.destinationDepartment,

@@ -14,6 +14,7 @@ import {
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase-client";
 import { appendWebOrderToStore, compressImageFile } from "@/lib/store-sync";
 import type { QuoteCalculatorConfig } from "@/lib/quote-calculator";
+import type { ProductShippingRulesMap } from "@/lib/shipping-quotes";
 
 /* ── Row <-> Domain Mappers ────────────────────────────────────────────── */
 type DbRow = Record<string, unknown>;
@@ -616,6 +617,32 @@ export async function saveQuoteConfigToCloud(config: QuoteCalculatorConfig): Pro
   if (!sb) return false;
   const { error } = await sb.from("admin_quote_config").upsert(
     { id: "default", config, updated_at: new Date().toISOString() },
+    { onConflict: "id" },
+  );
+  return !error;
+}
+
+/* ── Private Per-Product Shipping Rules (Owner-Only RLS, invisible to storefront) ── */
+export async function loadProductShippingRulesFromCloud(): Promise<ProductShippingRulesMap | null> {
+  const sb = getSupabaseClient();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("admin_quote_config")
+    .select("config")
+    .eq("id", "product_shipping_rules")
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const cfg = (data as DbRow).config;
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return null;
+  return cfg as ProductShippingRulesMap;
+}
+
+export async function saveProductShippingRulesToCloud(rules: ProductShippingRulesMap): Promise<boolean> {
+  const sb = getSupabaseClient();
+  if (!sb) return false;
+  const { error } = await sb.from("admin_quote_config").upsert(
+    { id: "product_shipping_rules", config: rules, updated_at: new Date().toISOString() },
     { onConflict: "id" },
   );
   return !error;
