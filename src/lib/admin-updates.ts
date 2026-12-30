@@ -1,6 +1,7 @@
 export type AdminTourView = "dashboard" | "orders" | "products" | "quote" | "customers" | "settings";
 
 export type UpdateIllustrationId =
+  | "shipping-quotes"
   | "real-analytics"
   | "quote-to-product"
   | "edit-orders"
@@ -21,12 +22,22 @@ export interface AdminUpdateStep {
  * Cambia este identificador cada vez que publiques una actualización nueva:
  * al iniciar sesión en /admin, el recorrido de tutoriales se mostrará automáticamente 1 vez.
  */
-export const CURRENT_ADMIN_RELEASE = "v2.2-2026-12";
-export const CURRENT_RELEASE_LABEL = "Actualización v2.2";
+export const CURRENT_ADMIN_RELEASE = "v2.3-2026-12";
+export const CURRENT_RELEASE_LABEL = "Actualización v2.3";
 
 const SEEN_RELEASE_KEY = "pixel_cnc_seen_admin_release_v1";
 
 export const ADMIN_UPDATE_TOUR: AdminUpdateStep[] = [
+  {
+    id: "shipping-quotes",
+    badge: "Envíos Colombia en vivo",
+    title: "Cotización real de envíos con Envia.com",
+    description:
+      "Ahora tanto la tienda web como tus pedidos manuales consultan tarifas reales en COP y días de entrega con Inter Rapidísimo, Servientrega, Coordinadora y TCC según el municipio de destino.",
+    tip: "En Nuevo pedido o al Editar un pedido, pulsa «Cotizar real» para aplicar la transportadora y el valor exacto en 1 toque.",
+    targetView: "orders",
+    illustration: "shipping-quotes",
+  },
   {
     id: "real-analytics",
     badge: "Resumen en vivo",

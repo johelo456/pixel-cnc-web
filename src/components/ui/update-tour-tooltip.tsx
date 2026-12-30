@@ -17,6 +17,21 @@ import {
 function StepIllustration({ id }: { id: UpdateIllustrationId }) {
   return (
     <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#141414] via-[#1c1816] to-[#29170d] p-2.5 ring-1 ring-white/10">
+      {id === "shipping-quotes" && (
+        <svg viewBox="0 0 260 92" className="block h-[84px] w-full" aria-hidden="true">
+          <rect x="10" y="10" width="240" height="72" rx="11" fill="rgba(255,255,255,0.06)" />
+          <text x="22" y="27" fill="#a1a1aa" fontSize="8" fontWeight="700" fontFamily="sans-serif">Girón (SN) → Bogotá (DC) · Envia.com</text>
+          <rect x="20" y="34" width="106" height="19" rx="6" fill="rgba(91,233,168,0.16)" stroke="#5be9a8" strokeWidth="1" />
+          <text x="27" y="46.5" fill="#ffffff" fontSize="8" fontWeight="800" fontFamily="sans-serif">TCC · $16.430</text>
+          <rect x="134" y="34" width="106" height="19" rx="6" fill="rgba(255,255,255,0.08)" />
+          <text x="141" y="46.5" fill="#e4e4e7" fontSize="8" fontWeight="700" fontFamily="sans-serif">InterRap · $16.940</text>
+          <rect x="20" y="57" width="106" height="19" rx="6" fill="rgba(255,255,255,0.08)" />
+          <text x="27" y="69.5" fill="#e4e4e7" fontSize="8" fontWeight="700" fontFamily="sans-serif">Servientr · $18.200</text>
+          <rect x="134" y="57" width="106" height="19" rx="6" fill="rgba(247,90,1,0.22)" />
+          <text x="141" y="69.5" fill="#ffd2b8" fontSize="8" fontWeight="700" fontFamily="sans-serif">Coordin. · $19.340</text>
+        </svg>
+      )}
+
       {id === "real-analytics" && (
         <svg viewBox="0 0 260 92" className="block h-[84px] w-full" aria-hidden="true">
           <rect x="8" y="8" width="244" height="76" rx="10" fill="rgba(255,255,255,0.04)" />

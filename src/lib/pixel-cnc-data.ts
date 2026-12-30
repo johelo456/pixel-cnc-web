@@ -189,9 +189,10 @@ export const STATUS_DOT: Record<OrderStatus, string> = {
 };
 
 export const CARRIERS = [
-  "Servientrega",
   "Inter Rapidísimo",
+  "Servientrega",
   "Coordinadora",
+  "TCC",
   "Envía",
   "Domicilio local",
   "Recoge en taller",

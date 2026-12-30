@@ -41,6 +41,7 @@ import {
   KeyRound,
   Laptop,
   LayoutGrid,
+  Loader2,
   LogOut,
   MapPin,
   Moon,
@@ -103,6 +104,13 @@ import {
   type Scope,
   type SenderConfig,
 } from "@/lib/pixel-cnc-data";
+import {
+  COLOMBIA_DEPARTMENTS,
+  estimatePackageFromItems,
+  fetchLiveShippingQuotes,
+  normalizeDepartmentName,
+  type CarrierQuote,
+} from "@/lib/shipping-quotes";
 import {
   AUTH_SESSION_KEY,
   STORE_EVENT,
@@ -2667,6 +2675,8 @@ function OrderSheet({
   order,
   products,
   categories,
+  originCity = "Girón",
+  originDepartment = "Santander",
   initialEditing = false,
   onClose,
   onAdvance,
@@ -2678,6 +2688,8 @@ function OrderSheet({
   order: Order | null;
   products: CatalogProduct[];
   categories: string[];
+  originCity?: string;
+  originDepartment?: string;
   initialEditing?: boolean;
   onClose: () => void;
   onAdvance: (id: string) => void;
@@ -2697,6 +2709,9 @@ function OrderSheet({
   const [draftPaymentPaid, setDraftPaymentPaid] = useState(false);
   const [draftShipping, setDraftShipping] = useState<Order["shipping"] | null>(null);
   const [editErr, setEditErr] = useState("");
+  const [editShipQuotes, setEditShipQuotes] = useState<CarrierQuote[]>([]);
+  const [editShipLoading, setEditShipLoading] = useState(false);
+  const [editShipMsg, setEditShipMsg] = useState("");
   const lastOpenedKeyRef = useRef<string | null>(null);
 
   const populateDraft = useCallback(
@@ -2718,6 +2733,8 @@ function OrderSheet({
       setDraftPaymentPaid(target.paymentPaid);
       setDraftShipping({ ...target.shipping });
       setEditErr("");
+      setEditShipQuotes([]);
+      setEditShipMsg("");
     },
     [products],
   );
@@ -2821,6 +2838,39 @@ function OrderSheet({
 
   const draftSubtotal = draftLines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
   const draftTotal = draftSubtotal + (draftDeliveryType === "envio" ? draftShippingCost : 0);
+
+  const handleQuoteDraftShipping = async () => {
+    if (!draftShipping?.city?.trim()) {
+      setEditShipMsg("Escribe primero la ciudad de destino abajo.");
+      return;
+    }
+    setEditShipLoading(true);
+    setEditShipMsg("");
+    const pkg = estimatePackageFromItems(
+      draftLines.map((l) => ({ category: l.category, qty: l.qty, unitPrice: l.unitPrice })),
+    );
+    const res = await fetchLiveShippingQuotes({
+      originCity,
+      originDepartment,
+      destinationCity: draftShipping.city.trim(),
+      destinationDepartment: draftShipping.department || "Santander",
+      weightKg: pkg.weightKg,
+      lengthCm: pkg.lengthCm,
+      widthCm: pkg.widthCm,
+      heightCm: pkg.heightCm,
+      declaredValue: Math.max(10000, draftSubtotal || pkg.declaredValue),
+    });
+    setEditShipLoading(false);
+    if (res.ok && res.quotes.length > 0) {
+      setEditShipQuotes(res.quotes);
+      const best = res.quotes[0];
+      setDraftShipping((prev) => (prev ? { ...prev, carrier: best.carrierName } : prev));
+      setDraftShippingCost(best.totalPrice);
+    } else {
+      setEditShipQuotes([]);
+      setEditShipMsg(res.message || "No se obtuvieron tarifas automáticas para esa ciudad.");
+    }
+  };
 
   const handleSaveEdits = () => {
     if (!order || !draftShipping) return;
@@ -3137,6 +3187,49 @@ function OrderSheet({
                     onChange={(e) => setDraftShipping({ ...draftShipping, guideNumber: e.target.value })}
                   />
                 </label>
+                <div className="cb-well grid gap-2 rounded-2xl p-2.5 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="cb-muted text-[11.5px] font-semibold">
+                      Cotización real a <b>{draftShipping.city || "destino"}</b> ({draftShipping.department || "Santander"})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={editShipLoading || !draftShipping.city?.trim()}
+                      onClick={() => void handleQuoteDraftShipping()}
+                      className="cb-btn cb-btn-sm cb-btn-ink"
+                    >
+                      {editShipLoading ? <Loader2 size={13} className="animate-spin" /> : <Truck size={13} />}
+                      {editShipLoading ? "Cotizando..." : "Cotizar real (Envia)"}
+                    </button>
+                  </div>
+                  {editShipQuotes.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {editShipQuotes.map((q) => {
+                        const active = draftShipping.carrier === q.carrierName && draftShippingCost === q.totalPrice;
+                        return (
+                          <button
+                            key={`${q.carrierCode}-${q.service}`}
+                            type="button"
+                            onClick={() => {
+                              setDraftShipping({ ...draftShipping, carrier: q.carrierName });
+                              setDraftShippingCost(q.totalPrice);
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-bold transition ${
+                              active
+                                ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                                : "bg-[var(--cb-surface)] hover:opacity-85"
+                            }`}
+                          >
+                            <span>{q.carrierName}</span>
+                            <span>· {cop(q.totalPrice)}</span>
+                            <small className="opacity-70">({q.deliveryEstimate})</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {editShipMsg && <p className="text-[11.5px] font-medium text-[var(--cb-warn)]">{editShipMsg}</p>}
+                </div>
               </>
             )}
           </section>
@@ -3179,19 +3272,40 @@ function OrderSheet({
                   />
                 </label>
                 <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Departamento</span>
+                  <select
+                    className="cb-input h-9 text-[13px]"
+                    value={normalizeDepartmentName(draftShipping.department)}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      setDraftShipping({
+                        ...draftShipping,
+                        department: nextDept,
+                        city: nextDept === "Bogotá D.C." ? "Bogotá" : draftShipping.city,
+                      });
+                    }}
+                  >
+                    {COLOMBIA_DEPARTMENTS.map((d) => (
+                      <option key={d.code} value={d.name}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  <span className="cb-muted text-xs font-semibold">Ciudad / Municipio</span>
+                  <input
+                    className="cb-input h-9 text-[13px]"
+                    value={draftShipping.city}
+                    onChange={(e) => setDraftShipping({ ...draftShipping, city: e.target.value })}
+                  />
+                </label>
+                <label className="grid gap-1 sm:col-span-2">
                   <span className="cb-muted text-xs font-semibold">Barrio</span>
                   <input
                     className="cb-input h-9 text-[13px]"
                     value={draftShipping.neighborhood}
                     onChange={(e) => setDraftShipping({ ...draftShipping, neighborhood: e.target.value })}
-                  />
-                </label>
-                <label className="grid gap-1">
-                  <span className="cb-muted text-xs font-semibold">Ciudad</span>
-                  <input
-                    className="cb-input h-9 text-[13px]"
-                    value={draftShipping.city}
-                    onChange={(e) => setDraftShipping({ ...draftShipping, city: e.target.value })}
                   />
                 </label>
               </>
@@ -4569,6 +4683,8 @@ export default function CorbelDashboard({
           order={orders.find((o) => o.id === openOrderId) ?? null}
           products={products}
           categories={categories}
+          originCity={sender.city}
+          originDepartment={sender.department}
           initialEditing={openOrderEditMode}
           onClose={() => {
             setOpenOrderId(null);
@@ -4681,6 +4797,8 @@ export default function CorbelDashboard({
           prefillQuote={prefillQuote}
           nextOrderNumber={nextOrderNumber}
           defaultCarrier={sender.defaultCarrier}
+          originCity={sender.city}
+          originDepartment={sender.department}
           onCreate={handleCreateOrder}
         />
 

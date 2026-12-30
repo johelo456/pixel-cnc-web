@@ -1,10 +1,12 @@
 /**
- * Cloudflare Worker — PIXEL CNC Static Assets + Web Push (RFC 8291/8292) + Supabase Keep-Alive
+ * Cloudflare Worker — PIXEL CNC Static Assets + Web Push (RFC 8291/8292) + Envia.com Shipping Quotes + Supabase Keep-Alive
  *
  * - Archivos estáticos de ./out (/, /admin, /sw.js, /manifest.json, iconos) se sirven
  *   directo desde el edge de Cloudflare sin invocar el Worker.
  * - Rutas /api/push/* envían notificaciones Web Push reales (celular bloqueado y barra de tareas PC)
  *   usando WebCrypto nativo (@block65/webcrypto-web-push), sin servidores externos ($0/mes).
+ * - Rutas /api/shipping/* cotizan tarifas reales en COP para Colombia vía Envia.com
+ *   (Inter Rapidísimo, Servientrega, Coordinadora, TCC, Envía) protegiendo ENVIA_API_KEY en el Worker.
  * - Cron Trigger ("0 13 * /2 * *") mantiene activo Supabase para evitar pausas por inactividad.
  */
 import { buildPushPayload } from "@block65/webcrypto-web-push";
@@ -606,9 +608,505 @@ async function handleTestPush(request, env) {
   return jsonResponse({ ok: result.sent > 0, ...result }, 200);
 }
 
+/* =========================================================================
+   ENVIA.COM — COTIZADOR REAL DE ENVÍOS EN COLOMBIA (DANE + MULTI-CARRIER)
+   ========================================================================= */
+const ENVIA_CARRIERS_CO = [
+  { code: "interRapidisimo", label: "Inter Rapidísimo" },
+  { code: "serviEntrega", label: "Servientrega" },
+  { code: "coordinadora", label: "Coordinadora" },
+  { code: "tcc", label: "TCC" },
+  { code: "envia", label: "Envía" },
+];
+
+const CO_STATE_BY_KEY = {
+  amazonas: "AM",
+  am: "AM",
+  ama: "AM",
+  antioquia: "AN",
+  an: "AN",
+  ant: "AN",
+  arauca: "AR",
+  ar: "AR",
+  ara: "AR",
+  atlantico: "AT",
+  at: "AT",
+  atl: "AT",
+  bogota: "DC",
+  "bogota dc": "DC",
+  "bogota d c": "DC",
+  "distrito capital": "DC",
+  dc: "DC",
+  bog: "DC",
+  bolivar: "BL",
+  bl: "BL",
+  bol: "BL",
+  boyaca: "BY",
+  by: "BY",
+  boy: "BY",
+  caldas: "CL",
+  cl: "CL",
+  cal: "CL",
+  caqueta: "CA",
+  ca: "CA",
+  caq: "CA",
+  casanare: "CS",
+  cs: "CS",
+  cas: "CS",
+  cauca: "CU",
+  cu: "CU",
+  cau: "CU",
+  cesar: "CE",
+  ce: "CE",
+  ces: "CE",
+  choco: "CH",
+  ch: "CH",
+  cho: "CH",
+  cordoba: "CO",
+  co: "CO",
+  cor: "CO",
+  cundinamarca: "CN",
+  cn: "CN",
+  cun: "CN",
+  guainia: "GU",
+  gu: "GU",
+  gua: "GU",
+  guaviare: "GA",
+  ga: "GA",
+  guv: "GA",
+  huila: "HU",
+  hu: "HU",
+  hui: "HU",
+  "la guajira": "LG",
+  guajira: "LG",
+  lg: "LG",
+  lag: "LG",
+  magdalena: "MA",
+  ma: "MA",
+  mag: "MA",
+  meta: "ME",
+  me: "ME",
+  met: "ME",
+  narino: "NA",
+  na: "NA",
+  nar: "NA",
+  "norte de santander": "NS",
+  ns: "NS",
+  nsa: "NS",
+  putumayo: "PU",
+  pu: "PU",
+  put: "PU",
+  quindio: "QU",
+  qu: "QU",
+  qui: "QU",
+  risaralda: "RI",
+  ri: "RI",
+  ris: "RI",
+  "san andres": "SA",
+  "san andres y providencia": "SA",
+  sa: "SA",
+  sap: "SA",
+  santander: "SN",
+  sn: "SN",
+  san: "SN",
+  sucre: "SU",
+  su: "SU",
+  suc: "SU",
+  tolima: "TO",
+  to: "TO",
+  tol: "TO",
+  "valle del cauca": "VC",
+  valle: "VC",
+  vc: "VC",
+  vac: "VC",
+  vaupes: "VA",
+  va: "VA",
+  vau: "VA",
+  vichada: "VI",
+  vi: "VI",
+  vid: "VI",
+};
+
+// Catálogo instantáneo (0 ms) de los municipios más frecuentes en Colombia (código DANE 8 dígitos + estado Envia)
+const CO_MAJOR_CITIES = {
+  giron: { city: "Girón", state: "SN", dane: "68307000" },
+  bucaramanga: { city: "Bucaramanga", state: "SN", dane: "68001000" },
+  floridablanca: { city: "Floridablanca", state: "SN", dane: "68276000" },
+  piedecuesta: { city: "Piedecuesta", state: "SN", dane: "68547000" },
+  barrancabermeja: { city: "Barrancabermeja", state: "SN", dane: "68081000" },
+  "san gil": { city: "San Gil", state: "SN", dane: "68679000" },
+  socorro: { city: "Socorro", state: "SN", dane: "68755000" },
+  lebrija: { city: "Lebrija", state: "SN", dane: "68406000" },
+  malaga: { city: "Málaga", state: "SN", dane: "68432000" },
+  bogota: { city: "Bogotá", state: "DC", dane: "11001000" },
+  "bogota dc": { city: "Bogotá", state: "DC", dane: "11001000" },
+  "bogota d c": { city: "Bogotá", state: "DC", dane: "11001000" },
+  medellin: { city: "Medellín", state: "AN", dane: "05001000" },
+  bello: { city: "Bello", state: "AN", dane: "05088000" },
+  envigado: { city: "Envigado", state: "AN", dane: "05266000" },
+  itagui: { city: "Itagüí", state: "AN", dane: "05360000" },
+  sabaneta: { city: "Sabaneta", state: "AN", dane: "05631000" },
+  rionegro: { city: "Rionegro", state: "AN", dane: "05615000" },
+  apartado: { city: "Apartadó", state: "AN", dane: "05045000" },
+  cali: { city: "Cali", state: "VC", dane: "76001000" },
+  palmira: { city: "Palmira", state: "VC", dane: "76520000" },
+  buenaventura: { city: "Buenaventura", state: "VC", dane: "76109000" },
+  tulua: { city: "Tuluá", state: "VC", dane: "76834000" },
+  cartago: { city: "Cartago", state: "VC", dane: "76147000" },
+  buga: { city: "Buga", state: "VC", dane: "76111000" },
+  jamundi: { city: "Jamundí", state: "VC", dane: "76364000" },
+  yumbo: { city: "Yumbo", state: "VC", dane: "76892000" },
+  barranquilla: { city: "Barranquilla", state: "AT", dane: "08001000" },
+  soledad: { city: "Soledad", state: "AT", dane: "08758000" },
+  malambo: { city: "Malambo", state: "AT", dane: "08433000" },
+  cartagena: { city: "Cartagena", state: "BL", dane: "13001000" },
+  "santa marta": { city: "Santa Marta", state: "MA", dane: "47001000" },
+  cucuta: { city: "Cúcuta", state: "NS", dane: "54001000" },
+  ocana: { city: "Ocaña", state: "NS", dane: "54498000" },
+  pamplona: { city: "Pamplona", state: "NS", dane: "54518000" },
+  pereira: { city: "Pereira", state: "RI", dane: "66001000" },
+  dosquebradas: { city: "Dosquebradas", state: "RI", dane: "66170000" },
+  manizales: { city: "Manizales", state: "CL", dane: "17001000" },
+  armenia: { city: "Armenia", state: "QU", dane: "63001000" },
+  ibague: { city: "Ibagué", state: "TO", dane: "73001000" },
+  villavicencio: { city: "Villavicencio", state: "ME", dane: "50001000" },
+  neiva: { city: "Neiva", state: "HU", dane: "41001000" },
+  pasto: { city: "Pasto", state: "NA", dane: "52001000" },
+  ipiales: { city: "Ipiales", state: "NA", dane: "52356000" },
+  popayan: { city: "Popayán", state: "CU", dane: "19001000" },
+  monteria: { city: "Montería", state: "CO", dane: "23001000" },
+  sincelejo: { city: "Sincelejo", state: "SU", dane: "70001000" },
+  valledupar: { city: "Valledupar", state: "CE", dane: "20001000" },
+  aguachica: { city: "Aguachica", state: "CE", dane: "20011000" },
+  tunja: { city: "Tunja", state: "BY", dane: "15001000" },
+  duitama: { city: "Duitama", state: "BY", dane: "15238000" },
+  sogamoso: { city: "Sogamoso", state: "BY", dane: "15759000" },
+  yopal: { city: "Yopal", state: "CS", dane: "85001000" },
+  riohacha: { city: "Riohacha", state: "LG", dane: "44001000" },
+  quibdo: { city: "Quibdó", state: "CH", dane: "27001000" },
+  florencia: { city: "Florencia", state: "CA", dane: "18001000" },
+  arauca: { city: "Arauca", state: "AR", dane: "81001000" },
+  mocoa: { city: "Mocoa", state: "PU", dane: "86001000" },
+  leticia: { city: "Leticia", state: "AM", dane: "91001000" },
+  "san andres": { city: "San Andrés", state: "SA", dane: "88001000" },
+  soacha: { city: "Soacha", state: "CN", dane: "25754000" },
+  chia: { city: "Chía", state: "CN", dane: "25175000" },
+  zipaquira: { city: "Zipaquirá", state: "CN", dane: "25899000" },
+  facatativa: { city: "Facatativá", state: "CN", dane: "25269000" },
+  fusagasuga: { city: "Fusagasugá", state: "CN", dane: "25290000" },
+  girardot: { city: "Girardot", state: "CN", dane: "25307000" },
+  mosquera: { city: "Mosquera", state: "CN", dane: "25473000" },
+  funza: { city: "Funza", state: "CN", dane: "25286000" },
+  madrid: { city: "Madrid", state: "CN", dane: "25430000" },
+  cajica: { city: "Cajicá", state: "CN", dane: "25126000" },
+};
+
+const daneMemoryCache = new Map();
+const quoteMemoryCache = new Map();
+const QUOTE_CACHE_TTL_MS = 10 * 60 * 1000;
+const DANE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function normalizeTextKey(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[.,]/g, " ")
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .trim();
+}
+
+function resolveColombiaStateCode(rawDept) {
+  const key = normalizeTextKey(rawDept);
+  if (!key) return null;
+  if (CO_STATE_BY_KEY[key]) return CO_STATE_BY_KEY[key];
+  for (const [k, code] of Object.entries(CO_STATE_BY_KEY)) {
+    if (k.length > 3 && (key.includes(k) || k.includes(key))) return code;
+  }
+  return null;
+}
+
+async function resolveColombiaLocation(rawCity, rawDept) {
+  const cityKey = normalizeTextKey(rawCity);
+  if (!cityKey || cityKey.length < 2) return null;
+
+  const requestedState = resolveColombiaStateCode(rawDept);
+
+  // 1. Coincidencia exacta en catálogo rápido si el departamento coincide o no se especificó
+  const known = CO_MAJOR_CITIES[cityKey];
+  if (known && (!requestedState || known.state === requestedState)) {
+    return known;
+  }
+
+  // 2. Consultar Envia Geocodes con departamento + ciudad (cubre todos los 1,100+ municipios)
+  const stateToTry = requestedState || known?.state || null;
+  if (stateToTry) {
+    const cacheKey = `${stateToTry}:${cityKey}`;
+    const hit = daneMemoryCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < DANE_CACHE_TTL_MS) {
+      return hit.value;
+    }
+
+    try {
+      const geoUrl = `https://geocodes.envia.com/locate/CO/${encodeURIComponent(stateToTry)}/${encodeURIComponent(cityKey)}`;
+      const res = await fetch(geoUrl, { headers: { Accept: "application/json" } });
+      if (res.ok) {
+        const payload = await res.json();
+        const entry = Array.isArray(payload) ? payload[0] : payload;
+        const zip = Array.isArray(entry?.zip_codes) ? entry.zip_codes[0] : null;
+        const dane =
+          (Array.isArray(zip?.suburbs) && /^\d{8}$/.test(String(zip.suburbs[0] || "")) && String(zip.suburbs[0])) ||
+          (/^\d{8}$/.test(String(zip?.info?.stat_8digit || "")) && String(zip.info.stat_8digit)) ||
+          null;
+        if (dane) {
+          const resolved = {
+            city: String(zip?.locality || rawCity).trim(),
+            state: String(entry?.state?.code?.["2digit"] || stateToTry),
+            dane,
+          };
+          daneMemoryCache.set(cacheKey, { at: Date.now(), value: resolved });
+          return resolved;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  // 3. Si el usuario escribió una ciudad capital/principal pero dejó otro departamento seleccionado, recuperar automáticamente
+  if (known) {
+    return known;
+  }
+
+  return null;
+}
+
+function pickBestDoorToDoorRate(carrierMeta, rawRates) {
+  if (!Array.isArray(rawRates) || rawRates.length === 0) return null;
+  const valid = rawRates.filter(
+    (r) => r && Number(r.totalPrice) > 0 && String(r.currency || "COP").toUpperCase() === "COP",
+  );
+  if (valid.length === 0) return null;
+
+  // Preferir puerta a puerta (dropOff === 0) y evitar tarifas industriales de carga pesada si hay mensajería/paquetería
+  const doorToDoor = valid.filter((r) => Number(r.dropOff ?? 0) === 0);
+  const pool1 = doorToDoor.length > 0 ? doorToDoor : valid;
+  const nonIndustrial = pool1.filter((r) => !String(r.service || "").toLowerCase().includes("industrial"));
+  const finalPool = nonIndustrial.length > 0 ? nonIndustrial : pool1;
+
+  finalPool.sort((a, b) => Number(a.totalPrice) - Number(b.totalPrice));
+  const best = finalPool[0];
+  return {
+    carrierCode: carrierMeta.code,
+    carrierName: carrierMeta.label,
+    service: String(best.service || ""),
+    serviceLabel: String(best.serviceDescription || carrierMeta.label),
+    totalPrice: Math.round(Number(best.totalPrice)),
+    basePrice: Math.round(Number(best.basePrice || best.totalPrice)),
+    insurance: Math.round(Number(best.insurance || 0)),
+    currency: "COP",
+    deliveryEstimate: String(best.deliveryEstimate || "1-3 días hábiles"),
+    deliveryDays:
+      best?.deliveryDate?.dateDifference != null ? Number(best.deliveryDate.dateDifference) : null,
+  };
+}
+
+async function handleShippingStatus(env) {
+  const configured = Boolean((env.ENVIA_API_KEY || "").trim());
+  return jsonResponse({
+    ok: true,
+    configured,
+    provider: "envia.com",
+    carriers: ENVIA_CARRIERS_CO.map((c) => c.label),
+  });
+}
+
+async function handleShippingQuote(request, env) {
+  const apiKey = (env.ENVIA_API_KEY || "").trim();
+  if (!apiKey) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: false,
+        error: "not_configured",
+        message: "Falta configurar ENVIA_API_KEY en Cloudflare Secrets.",
+        quotes: [],
+      },
+      200,
+    );
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json", quotes: [] }, 400);
+  }
+
+  const originCityRaw = typeof body?.originCity === "string" && body.originCity.trim() ? body.originCity.trim() : "Girón";
+  const originDeptRaw = typeof body?.originDepartment === "string" && body.originDepartment.trim() ? body.originDepartment.trim() : "Santander";
+  const destCityRaw = typeof body?.destinationCity === "string" ? body.destinationCity.trim() : "";
+  const destDeptRaw = typeof body?.destinationDepartment === "string" ? body.destinationDepartment.trim() : "";
+
+  if (!destCityRaw || destCityRaw.length < 2) {
+    return jsonResponse(
+      { ok: false, error: "missing_destination", message: "Escribe tu ciudad de destino para cotizar.", quotes: [] },
+      400,
+    );
+  }
+
+  const [originLoc, destLoc] = await Promise.all([
+    resolveColombiaLocation(originCityRaw, originDeptRaw),
+    resolveColombiaLocation(destCityRaw, destDeptRaw),
+  ]);
+
+  const safeOrigin = originLoc || CO_MAJOR_CITIES.giron;
+  if (!destLoc) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: true,
+        error: "city_not_found",
+        message: `No encontramos el municipio "${destCityRaw}" en ${destDeptRaw || "Colombia"}. Verifica el departamento y la ortografía.`,
+        quotes: [],
+      },
+      200,
+    );
+  }
+
+  const weightKg = Math.max(1, Math.min(50, Math.ceil(Number(body?.weightKg) || 1)));
+  const lengthCm = Math.max(5, Math.min(120, Math.round(Number(body?.lengthCm) || 20)));
+  const widthCm = Math.max(5, Math.min(120, Math.round(Number(body?.widthCm) || 15)));
+  const heightCm = Math.max(2, Math.min(120, Math.round(Number(body?.heightCm) || 10)));
+  const declaredValue = Math.max(10000, Math.min(5000000, Math.round((Number(body?.declaredValue) || 30000) / 5000) * 5000));
+
+  const cacheKey = `${safeOrigin.dane}>${destLoc.dane}|${weightKg}|${lengthCm}x${widthCm}x${heightCm}|${declaredValue}`;
+  const cached = quoteMemoryCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < QUOTE_CACHE_TTL_MS) {
+    return jsonResponse({ ...cached.payload, cached: true }, 200);
+  }
+
+  const basePayload = {
+    origin: {
+      name: "PIXEL CNC",
+      company: "PIXEL CNC",
+      email: "taller@pixelcnc.co",
+      phone: "3000000000",
+      street: "Centro",
+      number: "S/N",
+      district: "Centro",
+      city: safeOrigin.dane,
+      state: safeOrigin.state,
+      country: "CO",
+      postalCode: "000",
+      identificationNumber: "1098000000",
+    },
+    destination: {
+      name: "Cliente PIXEL CNC",
+      company: "",
+      email: "cliente@pixelcnc.co",
+      phone: "3150000000",
+      street: "Calle Principal",
+      number: "S/N",
+      district: "Centro",
+      city: destLoc.dane,
+      state: destLoc.state,
+      country: "CO",
+      postalCode: "000",
+      identificationNumber: "1098000001",
+    },
+    packages: [
+      {
+        content: "Artesanias y corte laser MDF",
+        amount: 1,
+        type: "box",
+        weight: weightKg,
+        insurance: 0,
+        declaredValue,
+        weightUnit: "KG",
+        lengthUnit: "CM",
+        dimensions: { length: lengthCm, width: widthCm, height: heightCm },
+      },
+    ],
+    settings: { currency: "COP" },
+  };
+
+  const results = await Promise.all(
+    ENVIA_CARRIERS_CO.map(async (carrierMeta) => {
+      try {
+        const res = await fetch("https://api.envia.com/ship/rate/", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            ...basePayload,
+            shipment: { carrier: carrierMeta.code, type: 1 },
+          }),
+        });
+        if (!res.ok) {
+          await res.text();
+          return null;
+        }
+        const json = await res.json();
+        if (json?.meta === "error" || !Array.isArray(json?.data)) return null;
+        return pickBestDoorToDoorRate(carrierMeta, json.data);
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  const quotes = results
+    .filter(Boolean)
+    .sort((a, b) => a.totalPrice - b.totalPrice)
+    .map((q, idx) => ({ ...q, recommended: idx === 0 }));
+
+  const responsePayload = {
+    ok: quotes.length > 0,
+    configured: true,
+    origin: safeOrigin,
+    destination: destLoc,
+    package: { weightKg, lengthCm, widthCm, heightCm, declaredValue },
+    quotes,
+    message:
+      quotes.length === 0
+        ? `No hubo cobertura automática para ${destLoc.city}. Puedes continuar y coordinamos el envío por WhatsApp.`
+        : undefined,
+  };
+
+  if (quotes.length > 0) {
+    if (quoteMemoryCache.size > 200) {
+      const oldestKey = quoteMemoryCache.keys().next().value;
+      if (oldestKey) quoteMemoryCache.delete(oldestKey);
+    }
+    quoteMemoryCache.set(cacheKey, { at: Date.now(), payload: responsePayload });
+  }
+
+  return jsonResponse(responsePayload, 200);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/shipping/")) {
+      if (!isSameOriginAllowed(request, url)) {
+        return jsonResponse({ ok: false, error: "forbidden_origin", quotes: [] }, 403);
+      }
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: JSON_HEADERS });
+      }
+      if (url.pathname === "/api/shipping/status" && request.method === "GET") {
+        return handleShippingStatus(env);
+      }
+      if (url.pathname === "/api/shipping/quote" && request.method === "POST") {
+        return handleShippingQuote(request, env);
+      }
+      return jsonResponse({ ok: false, error: "not_found", quotes: [] }, 404);
+    }
 
     if (url.pathname.startsWith("/api/push/")) {
       if (!isSameOriginAllowed(request, url)) {

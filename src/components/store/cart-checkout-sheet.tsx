@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Bell,
   BellRing,
+  Check,
   CheckCircle2,
+  Loader2,
   MapPin,
   MessageCircle,
   Minus,
   PackageCheck,
   Plus,
+  RefreshCw,
   ShoppingBag,
   Store,
   Trash2,
@@ -32,6 +35,14 @@ import {
 } from "@/lib/pixel-cnc-data";
 import { loadPixelStore, nextOrderNumberFrom } from "@/lib/store-sync";
 import { submitWebOrderToCloud } from "@/lib/supabase-api";
+import {
+  COLOMBIA_DEPARTMENTS,
+  estimatePackageFromItems,
+  fetchLiveShippingQuotes,
+  getCitiesForDepartment,
+  normalizeDepartmentName,
+  type CarrierQuote,
+} from "@/lib/shipping-quotes";
 import {
   isPushManagerSupported,
   subscribeCustomerOrderPush,
@@ -80,9 +91,16 @@ export function CartCheckoutSheet({
   const [city, setCity] = useState("Bucaramanga");
   const [department, setDepartment] = useState("Santander");
   const [carrier, setCarrier] = useState(sender.defaultCarrier || "Inter Rapidísimo");
+  const [shippingCost, setShippingCost] = useState(12000);
+  const [shippingQuotes, setShippingQuotes] = useState<CarrierQuote[]>([]);
+  const [shippingLoading, setShippingLoading] = useState(false);
+  const [shippingMessage, setShippingMessage] = useState("");
+  const [shippingLive, setShippingLive] = useState(false);
+  const [quoteReloadTick, setQuoteReloadTick] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState(PAYMENTS[0] ?? "Nequi");
   const [notes, setNotes] = useState("");
   const [err, setErr] = useState("");
+  const cityListId = useId();
 
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
@@ -114,7 +132,112 @@ export function CartCheckoutSheet({
   const hasQuoteItems = items.some((it) => it.product.pricingMode === "quote");
   const subtotal = items.reduce((s, it) => s + unitPriceFor(it.product, it.qty, it.variant) * it.qty, 0);
   const totalUnits = items.reduce((s, it) => s + it.qty, 0);
-  const estimatedShipping = deliveryType === "envio" ? 12000 : 0;
+
+  const packageEstimate = useMemo(
+    () =>
+      estimatePackageFromItems(
+        items.map((it) => ({
+          category: it.product.category,
+          dimensions: it.variant?.dimensions || it.product.dimensions,
+          qty: it.qty,
+          unitPrice: unitPriceFor(it.product, it.qty, it.variant),
+        })),
+      ),
+    [items],
+  );
+
+  const citySuggestions = useMemo(() => getCitiesForDepartment(department), [department]);
+
+  const isLocalMetroArea = useMemo(() => {
+    const cleanCity = city
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+    return (
+      normalizeDepartmentName(department) === "Santander" &&
+      ["bucaramanga", "giron", "floridablanca", "piedecuesta"].includes(cleanCity)
+    );
+  }, [city, department]);
+
+  useEffect(() => {
+    if (!open || showReceipt || deliveryType !== "envio" || items.length === 0) return;
+    const trimmedCity = city.trim();
+    if (trimmedCity.length < 3) {
+      setShippingQuotes([]);
+      setShippingLive(false);
+      setShippingMessage("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setShippingLoading(true);
+      setShippingMessage("");
+      const res = await fetchLiveShippingQuotes(
+        {
+          originCity: sender.city || "Girón",
+          originDepartment: sender.department || "Santander",
+          destinationCity: trimmedCity,
+          destinationDepartment: department || "Santander",
+          weightKg: packageEstimate.weightKg,
+          lengthCm: packageEstimate.lengthCm,
+          widthCm: packageEstimate.widthCm,
+          heightCm: packageEstimate.heightCm,
+          declaredValue: packageEstimate.declaredValue,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setShippingLoading(false);
+
+      if (res.ok && res.quotes.length > 0) {
+        setShippingQuotes(res.quotes);
+        setShippingLive(true);
+        setShippingMessage("");
+        setCarrier((prevCarrier) => {
+          if (prevCarrier === "Domicilio local" && isLocalMetroArea) {
+            setShippingCost(10000);
+            return prevCarrier;
+          }
+          const keep = res.quotes.find((q) => q.carrierName === prevCarrier);
+          const picked = keep ?? res.quotes[0];
+          setShippingCost(picked.totalPrice);
+          return picked.carrierName;
+        });
+      } else {
+        setShippingQuotes([]);
+        setShippingLive(false);
+        setShippingCost(12000);
+        if (res.error !== "aborted" && res.message) {
+          setShippingMessage(res.message);
+        }
+      }
+    }, 520);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    open,
+    showReceipt,
+    deliveryType,
+    items.length,
+    city,
+    department,
+    sender.city,
+    sender.department,
+    packageEstimate.weightKg,
+    packageEstimate.lengthCm,
+    packageEstimate.widthCm,
+    packageEstimate.heightCm,
+    packageEstimate.declaredValue,
+    isLocalMetroArea,
+    quoteReloadTick,
+  ]);
+
+  const estimatedShipping = deliveryType === "envio" ? shippingCost : 0;
   const grandTotal = subtotal + estimatedShipping;
 
   const validateForm = (): boolean => {
@@ -588,6 +711,46 @@ export function CartCheckoutSheet({
                             />
                           </label>
                           <label className="grid gap-1">
+                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Departamento *</span>
+                            <select
+                              className="h-9 rounded-xl border border-black/15 bg-white px-2.5 text-xs font-semibold outline-none focus:border-[#F75A01]"
+                              value={normalizeDepartmentName(department)}
+                              onChange={(e) => {
+                                const nextDept = e.target.value;
+                                setDepartment(nextDept);
+                                if (nextDept === "Bogotá D.C.") {
+                                  setCity("Bogotá");
+                                } else {
+                                  const nextCities = getCitiesForDepartment(nextDept);
+                                  if (nextCities.length > 0 && !nextCities.some((c) => c.toLowerCase() === city.trim().toLowerCase())) {
+                                    setCity(nextCities[0]);
+                                  }
+                                }
+                              }}
+                            >
+                              {COLOMBIA_DEPARTMENTS.map((d) => (
+                                <option key={d.code} value={d.name}>
+                                  {d.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="grid gap-1">
+                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Ciudad / Municipio *</span>
+                            <input
+                              list={cityListId}
+                              className="h-9 rounded-xl border border-black/15 px-3 text-xs font-medium outline-none focus:border-[#F75A01]"
+                              placeholder="Ej: Medellín, Cali, San Gil..."
+                              value={city}
+                              onChange={(e) => setCity(e.target.value)}
+                            />
+                            <datalist id={cityListId}>
+                              {citySuggestions.map((c) => (
+                                <option key={c} value={c} />
+                              ))}
+                            </datalist>
+                          </label>
+                          <label className="grid gap-1">
                             <span className="text-[11.5px] font-bold text-[#4b4f56]">Barrio</span>
                             <input
                               className="h-9 rounded-xl border border-black/15 px-3 text-xs font-medium outline-none focus:border-[#F75A01]"
@@ -597,37 +760,7 @@ export function CartCheckoutSheet({
                             />
                           </label>
                           <label className="grid gap-1">
-                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Ciudad</span>
-                            <input
-                              className="h-9 rounded-xl border border-black/15 px-3 text-xs font-medium outline-none focus:border-[#F75A01]"
-                              value={city}
-                              onChange={(e) => setCity(e.target.value)}
-                            />
-                          </label>
-                          <label className="grid gap-1">
-                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Departamento</span>
-                            <input
-                              className="h-9 rounded-xl border border-black/15 px-3 text-xs font-medium outline-none focus:border-[#F75A01]"
-                              value={department}
-                              onChange={(e) => setDepartment(e.target.value)}
-                            />
-                          </label>
-                          <label className="grid gap-1">
-                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Transportadora</span>
-                            <select
-                              className="h-9 rounded-xl border border-black/15 bg-white px-2.5 text-xs font-semibold outline-none focus:border-[#F75A01]"
-                              value={carrier}
-                              onChange={(e) => setCarrier(e.target.value)}
-                            >
-                              {CARRIERS.filter((c) => c !== "Recoge en taller").map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="grid gap-1 sm:col-span-2">
-                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Cédula / NIT (opcional para guía)</span>
+                            <span className="text-[11.5px] font-bold text-[#4b4f56]">Cédula / NIT (opcional)</span>
                             <input
                               className="h-9 rounded-xl border border-black/15 px-3 text-xs font-medium outline-none focus:border-[#F75A01]"
                               placeholder="Ej: CC 1.098..."
@@ -635,6 +768,155 @@ export function CartCheckoutSheet({
                               onChange={(e) => setDocumentId(e.target.value)}
                             />
                           </label>
+
+                          {/* Cotización real multi-transportadora (Envia.com) */}
+                          <div className="grid gap-2 rounded-2xl border border-black/10 bg-[#fafaf9] p-3 sm:col-span-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <span className="flex items-center gap-1.5 text-[11.5px] font-extrabold text-[#14171a]">
+                                  <Truck size={13} className="text-[#F75A01]" />
+                                  Elige tu transportadora
+                                </span>
+                                <span className="block text-[10.5px] font-medium text-[#63676c]">
+                                  {shippingLive
+                                    ? `Tarifas reales a ${city.trim()} · Empaque ~${packageEstimate.weightKg} kg`
+                                    : `Envío desde ${sender.city || "Girón"} · Empaque ~${packageEstimate.weightKg} kg`}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={shippingLoading || city.trim().length < 3}
+                                onClick={() => setQuoteReloadTick((t) => t + 1)}
+                                className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#4b4f56] ring-1 ring-black/10 hover:text-[#F75A01] disabled:opacity-50 cursor-pointer"
+                              >
+                                <RefreshCw size={11} className={shippingLoading ? "animate-spin" : ""} />
+                                Recotizar
+                              </button>
+                            </div>
+
+                            {shippingLoading ? (
+                              <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5 text-xs font-semibold text-[#63676c] ring-1 ring-black/[0.06]">
+                                <Loader2 size={14} className="animate-spin text-[#F75A01]" />
+                                Consultando tarifas reales a {city.trim()}...
+                              </div>
+                            ) : shippingQuotes.length > 0 ? (
+                              <div className="grid gap-1.5">
+                                {shippingQuotes.map((q) => {
+                                  const selected = carrier === q.carrierName;
+                                  return (
+                                    <button
+                                      key={`${q.carrierCode}-${q.service}`}
+                                      type="button"
+                                      onClick={() => {
+                                        setCarrier(q.carrierName);
+                                        setShippingCost(q.totalPrice);
+                                      }}
+                                      className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                                        selected
+                                          ? "bg-[#14171a] text-white shadow-sm ring-2 ring-[#F75A01]"
+                                          : "bg-white text-[#14171a] ring-1 ring-black/10 hover:ring-black/25"
+                                      }`}
+                                    >
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span
+                                          className={`grid h-4 w-4 flex-none place-items-center rounded-full ${
+                                            selected
+                                              ? "bg-[#F75A01] text-white"
+                                              : "border border-black/25 bg-transparent"
+                                          }`}
+                                        >
+                                          {selected && <Check size={10} strokeWidth={3} />}
+                                        </span>
+                                        <div className="min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <b className="text-xs font-extrabold">{q.carrierName}</b>
+                                            {q.recommended && (
+                                              <span
+                                                className={`rounded-full px-1.5 py-px text-[9.5px] font-extrabold ${
+                                                  selected
+                                                    ? "bg-emerald-400/20 text-emerald-300"
+                                                    : "bg-emerald-100 text-emerald-800"
+                                                }`}
+                                              >
+                                                Más económico
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span
+                                            className={`block text-[10.5px] ${
+                                              selected ? "text-white/75" : "text-[#63676c]"
+                                            }`}
+                                          >
+                                            {q.deliveryEstimate} · Puerta a puerta
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <b className="whitespace-nowrap text-xs font-extrabold">
+                                        {cop(q.totalPrice)}
+                                      </b>
+                                    </button>
+                                  );
+                                })}
+
+                                {isLocalMetroArea && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCarrier("Domicilio local");
+                                      setShippingCost(10000);
+                                    }}
+                                    className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition cursor-pointer ${
+                                      carrier === "Domicilio local"
+                                        ? "bg-[#14171a] text-white shadow-sm ring-2 ring-[#F75A01]"
+                                        : "bg-white text-[#14171a] ring-1 ring-black/10 hover:ring-black/25"
+                                    }`}
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span
+                                        className={`grid h-4 w-4 flex-none place-items-center rounded-full ${
+                                          carrier === "Domicilio local"
+                                            ? "bg-[#F75A01] text-white"
+                                            : "border border-black/25 bg-transparent"
+                                        }`}
+                                      >
+                                        {carrier === "Domicilio local" && <Check size={10} strokeWidth={3} />}
+                                      </span>
+                                      <div className="min-w-0">
+                                        <b className="block text-xs font-extrabold">Domicilio local (Área Metrop.)</b>
+                                        <span
+                                          className={`block text-[10.5px] ${
+                                            carrier === "Domicilio local" ? "text-white/75" : "text-[#63676c]"
+                                          }`}
+                                        >
+                                          Entrega rápida el mismo día
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <b className="whitespace-nowrap text-xs font-extrabold">{cop(10000)}</b>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="grid gap-1.5">
+                                <select
+                                  className="h-9 rounded-xl border border-black/15 bg-white px-2.5 text-xs font-semibold outline-none focus:border-[#F75A01]"
+                                  value={carrier}
+                                  onChange={(e) => setCarrier(e.target.value)}
+                                >
+                                  {CARRIERS.filter((c) => c !== "Recoge en taller").map((c) => (
+                                    <option key={c} value={c}>
+                                      {c}
+                                    </option>
+                                  ))}
+                                </select>
+                                {shippingMessage && (
+                                  <p className="text-[11px] font-medium text-[#7c2d12]">
+                                    {shippingMessage}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </>
                       )}
 
@@ -661,7 +943,10 @@ export function CartCheckoutSheet({
                 <div className="grid gap-3 border-t border-black/[0.08] bg-[#fbfaf8] px-4 py-3.5 pb-[max(14px,env(safe-area-inset-bottom))]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-[#63676c]">
-                      Subtotal ({totalUnits} pzas) {deliveryType === "envio" ? "+ envío est. $12.000" : "· Recoge en taller"}
+                      Subtotal ({totalUnits} pzas){" "}
+                      {deliveryType === "envio"
+                        ? `+ ${shippingLive ? carrier : "envío est."} ${cop(estimatedShipping)}`
+                        : "· Recoge en taller"}
                     </span>
                     <b className="text-[17px] font-extrabold text-[#14171a]">
                       {cop(grandTotal)} COP

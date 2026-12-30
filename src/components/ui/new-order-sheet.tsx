@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Loader2, Plus, Sparkles, Trash2, Truck, X } from "lucide-react";
 import {
   CARRIERS,
   PAYMENTS,
   cop,
-  initialsOf,
   unitPriceFor,
   type CatalogProduct,
   type CustomerProfile,
@@ -17,6 +16,14 @@ import {
   type ProductCategory,
 } from "@/lib/pixel-cnc-data";
 import type { PrefillQuoteLine } from "@/lib/quote-calculator";
+import {
+  COLOMBIA_DEPARTMENTS,
+  estimatePackageFromItems,
+  fetchLiveShippingQuotes,
+  getCitiesForDepartment,
+  normalizeDepartmentName,
+  type CarrierQuote,
+} from "@/lib/shipping-quotes";
 
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -30,6 +37,8 @@ interface NewOrderSheetProps {
   prefillQuote?: PrefillQuoteLine | null;
   nextOrderNumber: number;
   defaultCarrier: string;
+  originCity?: string;
+  originDepartment?: string;
   onCreate: (order: Order, newCustomer?: CustomerProfile) => void;
 }
 
@@ -53,6 +62,8 @@ export function NewOrderSheet({
   prefillQuote,
   nextOrderNumber,
   defaultCarrier,
+  originCity = "Girón",
+  originDepartment = "Santander",
   onCreate,
 }: NewOrderSheetProps) {
   const [customerId, setCustomerId] = useState<string>("new");
@@ -74,6 +85,11 @@ export function NewOrderSheet({
 
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [err, setErr] = useState("");
+  const [shipQuotes, setShipQuotes] = useState<CarrierQuote[]>([]);
+  const [shipLoading, setShipLoading] = useState(false);
+  const [shipMsg, setShipMsg] = useState("");
+  const [pkgWeightKg, setPkgWeightKg] = useState(1);
+  const cityListId = useId();
   const wasOpenRef = useRef(false);
 
   /* Initialize form ONLY when transitioning from closed -> open (never wipe while user edits!) */
@@ -83,6 +99,9 @@ export function NewOrderSheet({
     if (!justOpened) return;
 
     setErr("");
+    setShipQuotes([]);
+    setShipMsg("");
+    setPkgWeightKg(1);
     if (prefillCustomer) {
       setCustomerId(prefillCustomer.id);
       setFullName(prefillCustomer.fullName);
@@ -264,6 +283,41 @@ export function NewOrderSheet({
 
   const subtotal = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
   const total = subtotal + (deliveryType === "envio" ? shippingCost : 0);
+  const citySuggestions = useMemo(() => getCitiesForDepartment(department), [department]);
+
+  const handleQuoteLiveShipping = async () => {
+    if (!city.trim()) {
+      setShipMsg("Escribe la ciudad de destino primero.");
+      return;
+    }
+    setShipLoading(true);
+    setShipMsg("");
+    const pkg = estimatePackageFromItems(
+      lines.map((l) => ({ category: l.category, qty: l.qty, unitPrice: l.unitPrice })),
+    );
+    const weight = Math.max(1, pkgWeightKg || pkg.weightKg);
+    const res = await fetchLiveShippingQuotes({
+      originCity,
+      originDepartment,
+      destinationCity: city.trim(),
+      destinationDepartment: department || "Santander",
+      weightKg: weight,
+      lengthCm: pkg.lengthCm,
+      widthCm: pkg.widthCm,
+      heightCm: pkg.heightCm,
+      declaredValue: Math.max(10000, subtotal || pkg.declaredValue),
+    });
+    setShipLoading(false);
+    if (res.ok && res.quotes.length > 0) {
+      setShipQuotes(res.quotes);
+      const best = res.quotes[0];
+      setCarrier(best.carrierName);
+      setShippingCost(best.totalPrice);
+    } else {
+      setShipQuotes([]);
+      setShipMsg(res.message || "No se obtuvieron tarifas automáticas para ese destino.");
+    }
+  };
 
   const handleSubmit = () => {
     if (!fullName.trim()) {
@@ -451,17 +505,104 @@ export function NewOrderSheet({
                       <input className="cb-input" placeholder="Ej: Cra 33 # 52-19 Apto 401" value={address} onChange={(e) => setAddress(e.target.value)} />
                     </label>
                     <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Departamento</span>
+                      <select
+                        className="cb-input"
+                        value={normalizeDepartmentName(department)}
+                        onChange={(e) => {
+                          const nextDept = e.target.value;
+                          setDepartment(nextDept);
+                          if (nextDept === "Bogotá D.C.") setCity("Bogotá");
+                          setShipQuotes([]);
+                        }}
+                      >
+                        {COLOMBIA_DEPARTMENTS.map((d) => (
+                          <option key={d.code} value={d.name}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="cb-muted text-xs font-semibold">Ciudad / Municipio</span>
+                      <input
+                        list={cityListId}
+                        className="cb-input"
+                        value={city}
+                        onChange={(e) => {
+                          setCity(e.target.value);
+                          setShipQuotes([]);
+                        }}
+                      />
+                      <datalist id={cityListId}>
+                        {citySuggestions.map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                      </datalist>
+                    </label>
+                    <label className="grid gap-1">
                       <span className="cb-muted text-xs font-semibold">Barrio</span>
                       <input className="cb-input" placeholder="Ej: Cabecera" value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} />
                     </label>
                     <label className="grid gap-1">
-                      <span className="cb-muted text-xs font-semibold">Ciudad</span>
-                      <input className="cb-input" value={city} onChange={(e) => setCity(e.target.value)} />
+                      <span className="cb-muted text-xs font-semibold">Peso caja aprox. (kg)</span>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          className="cb-input w-20 text-center"
+                          value={pkgWeightKg}
+                          onChange={(e) => setPkgWeightKg(Math.max(1, Number(e.target.value) || 1))}
+                        />
+                        <button
+                          type="button"
+                          disabled={shipLoading || !city.trim()}
+                          onClick={() => void handleQuoteLiveShipping()}
+                          className="cb-btn cb-btn-sm cb-btn-ink flex-1"
+                        >
+                          {shipLoading ? <Loader2 size={13} className="animate-spin" /> : <Truck size={13} />}
+                          {shipLoading ? "Cotizando..." : "Cotizar real"}
+                        </button>
+                      </div>
                     </label>
-                    <label className="grid gap-1">
-                      <span className="cb-muted text-xs font-semibold">Departamento</span>
-                      <input className="cb-input" value={department} onChange={(e) => setDepartment(e.target.value)} />
-                    </label>
+                    {(shipQuotes.length > 0 || shipMsg) && (
+                      <div className="grid gap-1.5 rounded-xl bg-[var(--cb-surface)] p-2.5 sm:col-span-2">
+                        {shipQuotes.length > 0 ? (
+                          <>
+                            <span className="cb-faint text-[11px] font-semibold">
+                              Tarifas reales a {city.trim()} (toca una para aplicarla):
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {shipQuotes.map((q) => {
+                                const active = carrier === q.carrierName && shippingCost === q.totalPrice;
+                                return (
+                                  <button
+                                    key={`${q.carrierCode}-${q.service}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setCarrier(q.carrierName);
+                                      setShippingCost(q.totalPrice);
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-bold transition ${
+                                      active
+                                        ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]"
+                                        : "cb-well hover:opacity-85"
+                                    }`}
+                                  >
+                                    <span>{q.carrierName}</span>
+                                    <span>· {cop(q.totalPrice)}</span>
+                                    <small className="opacity-70">({q.deliveryEstimate})</small>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-[11.5px] font-medium text-[var(--cb-warn)]">{shipMsg}</p>
+                        )}
+                      </div>
+                    )}
                     <label className="grid gap-1">
                       <span className="cb-muted text-xs font-semibold">Transportadora</span>
                       <select className="cb-input" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
@@ -483,7 +624,7 @@ export function NewOrderSheet({
                         onChange={(e) => setShippingCost(Math.max(0, Number(e.target.value) || 0))}
                       />
                     </label>
-                    <label className="flex cursor-pointer items-center gap-2 pt-5 text-[13px] font-semibold">
+                    <label className="flex cursor-pointer items-center gap-2 pt-1 text-[13px] font-semibold sm:col-span-2">
                       <input type="checkbox" checked={fragile} onChange={(e) => setFragile(e.target.checked)} className="h-4 w-4 accent-[var(--cb-primary)]" />
                       Marcar etiqueta como Frágil
                     </label>
