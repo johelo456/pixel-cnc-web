@@ -945,19 +945,28 @@ async function handleShippingQuote(request, env) {
 
   const originCityRaw = typeof body?.originCity === "string" && body.originCity.trim() ? body.originCity.trim() : "Girón";
   const originDeptRaw = typeof body?.originDepartment === "string" && body.originDepartment.trim() ? body.originDepartment.trim() : "Santander";
+  const originDaneRaw = typeof body?.originDane === "string" && /^\d{8}$/.test(body.originDane.trim()) ? body.originDane.trim() : null;
   const destCityRaw = typeof body?.destinationCity === "string" ? body.destinationCity.trim() : "";
   const destDeptRaw = typeof body?.destinationDepartment === "string" ? body.destinationDepartment.trim() : "";
+  const destDaneRaw = typeof body?.destinationDane === "string" && /^\d{8}$/.test(body.destinationDane.trim()) ? body.destinationDane.trim() : null;
 
   if (!destCityRaw || destCityRaw.length < 2) {
     return jsonResponse(
-      { ok: false, error: "missing_destination", message: "Escribe tu ciudad de destino para cotizar.", quotes: [] },
+      { ok: false, error: "missing_destination", message: "Selecciona tu municipio de destino para cotizar.", quotes: [] },
       400,
     );
   }
 
+  const originStateDirect = originDaneRaw ? resolveColombiaStateCode(originDeptRaw) : null;
+  const destStateDirect = destDaneRaw ? resolveColombiaStateCode(destDeptRaw) : null;
+
   const [originLoc, destLoc] = await Promise.all([
-    resolveColombiaLocation(originCityRaw, originDeptRaw),
-    resolveColombiaLocation(destCityRaw, destDeptRaw),
+    originDaneRaw && originStateDirect
+      ? Promise.resolve({ city: originCityRaw, state: originStateDirect, dane: originDaneRaw })
+      : resolveColombiaLocation(originCityRaw, originDeptRaw),
+    destDaneRaw && destStateDirect
+      ? Promise.resolve({ city: destCityRaw, state: destStateDirect, dane: destDaneRaw })
+      : resolveColombiaLocation(destCityRaw, destDeptRaw),
   ]);
 
   const safeOrigin = originLoc || CO_MAJOR_CITIES.giron;

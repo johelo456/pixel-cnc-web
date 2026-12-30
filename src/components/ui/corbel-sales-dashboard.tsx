@@ -108,6 +108,9 @@ import {
   COLOMBIA_DEPARTMENTS,
   estimatePackageFromItems,
   fetchLiveShippingQuotes,
+  getCapitalForDepartment,
+  getCitiesForDepartment,
+  normalizeCityForDepartment,
   normalizeDepartmentName,
   type CarrierQuote,
 } from "@/lib/shipping-quotes";
@@ -2346,12 +2349,35 @@ function SettingsView({
             <input className="cb-input" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
           </label>
           <label className="grid gap-1">
-            <span className="cb-muted text-xs font-semibold">Ciudad</span>
-            <input className="cb-input" value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} />
+            <span className="cb-muted text-xs font-semibold">Departamento</span>
+            <select
+              className="cb-input"
+              value={normalizeDepartmentName(draft.department)}
+              onChange={(e) => {
+                const nextDept = e.target.value;
+                setDraft({ ...draft, department: nextDept, city: getCapitalForDepartment(nextDept) });
+              }}
+            >
+              {COLOMBIA_DEPARTMENTS.map((d) => (
+                <option key={d.code} value={d.name}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="grid gap-1">
-            <span className="cb-muted text-xs font-semibold">Departamento</span>
-            <input className="cb-input" value={draft.department} onChange={(e) => setDraft({ ...draft, department: e.target.value })} />
+            <span className="cb-muted text-xs font-semibold">Ciudad / Municipio</span>
+            <select
+              className="cb-input"
+              value={normalizeCityForDepartment(draft.department, draft.city)}
+              onChange={(e) => setDraft({ ...draft, city: e.target.value })}
+            >
+              {getCitiesForDepartment(draft.department).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="grid gap-1 sm:col-span-2">
             <span className="cb-muted text-xs font-semibold">Transportadora predeterminada</span>
@@ -3281,8 +3307,9 @@ function OrderSheet({
                       setDraftShipping({
                         ...draftShipping,
                         department: nextDept,
-                        city: nextDept === "Bogotá D.C." ? "Bogotá" : draftShipping.city,
+                        city: getCapitalForDepartment(nextDept),
                       });
+                      setEditShipQuotes([]);
                     }}
                   >
                     {COLOMBIA_DEPARTMENTS.map((d) => (
@@ -3294,11 +3321,20 @@ function OrderSheet({
                 </label>
                 <label className="grid gap-1">
                   <span className="cb-muted text-xs font-semibold">Ciudad / Municipio</span>
-                  <input
+                  <select
                     className="cb-input h-9 text-[13px]"
-                    value={draftShipping.city}
-                    onChange={(e) => setDraftShipping({ ...draftShipping, city: e.target.value })}
-                  />
+                    value={normalizeCityForDepartment(draftShipping.department, draftShipping.city)}
+                    onChange={(e) => {
+                      setDraftShipping({ ...draftShipping, city: e.target.value });
+                      setEditShipQuotes([]);
+                    }}
+                  >
+                    {getCitiesForDepartment(draftShipping.department).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="grid gap-1 sm:col-span-2">
                   <span className="cb-muted text-xs font-semibold">Barrio</span>
@@ -3563,12 +3599,35 @@ function CustomerSheet({
               </select>
             </label>
             <label className="grid gap-1">
-              <span className="cb-muted text-xs font-semibold">Ciudad</span>
-              <input className="cb-input" value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} />
+              <span className="cb-muted text-xs font-semibold">Departamento</span>
+              <select
+                className="cb-input"
+                value={normalizeDepartmentName(draft.department)}
+                onChange={(e) => {
+                  const nextDept = e.target.value;
+                  setDraft({ ...draft, department: nextDept, city: getCapitalForDepartment(nextDept) });
+                }}
+              >
+                {COLOMBIA_DEPARTMENTS.map((d) => (
+                  <option key={d.code} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="grid gap-1">
-              <span className="cb-muted text-xs font-semibold">Departamento</span>
-              <input className="cb-input" value={draft.department} onChange={(e) => setDraft({ ...draft, department: e.target.value })} />
+              <span className="cb-muted text-xs font-semibold">Ciudad / Municipio</span>
+              <select
+                className="cb-input"
+                value={normalizeCityForDepartment(draft.department, draft.city)}
+                onChange={(e) => setDraft({ ...draft, city: e.target.value })}
+              >
+                {getCitiesForDepartment(draft.department).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="grid gap-1 sm:col-span-2">
               <span className="cb-muted text-xs font-semibold">Notas del cliente</span>

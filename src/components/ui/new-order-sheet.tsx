@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Loader2, Plus, Sparkles, Trash2, Truck, X } from "lucide-react";
 import {
@@ -20,7 +20,9 @@ import {
   COLOMBIA_DEPARTMENTS,
   estimatePackageFromItems,
   fetchLiveShippingQuotes,
+  getCapitalForDepartment,
   getCitiesForDepartment,
+  normalizeCityForDepartment,
   normalizeDepartmentName,
   type CarrierQuote,
 } from "@/lib/shipping-quotes";
@@ -89,7 +91,6 @@ export function NewOrderSheet({
   const [shipLoading, setShipLoading] = useState(false);
   const [shipMsg, setShipMsg] = useState("");
   const [pkgWeightKg, setPkgWeightKg] = useState(1);
-  const cityListId = useId();
   const wasOpenRef = useRef(false);
 
   /* Initialize form ONLY when transitioning from closed -> open (never wipe while user edits!) */
@@ -512,7 +513,7 @@ export function NewOrderSheet({
                         onChange={(e) => {
                           const nextDept = e.target.value;
                           setDepartment(nextDept);
-                          if (nextDept === "Bogotá D.C.") setCity("Bogotá");
+                          setCity(getCapitalForDepartment(nextDept));
                           setShipQuotes([]);
                         }}
                       >
@@ -525,20 +526,20 @@ export function NewOrderSheet({
                     </label>
                     <label className="grid gap-1">
                       <span className="cb-muted text-xs font-semibold">Ciudad / Municipio</span>
-                      <input
-                        list={cityListId}
+                      <select
                         className="cb-input"
-                        value={city}
+                        value={normalizeCityForDepartment(department, city)}
                         onChange={(e) => {
                           setCity(e.target.value);
                           setShipQuotes([]);
                         }}
-                      />
-                      <datalist id={cityListId}>
+                      >
                         {citySuggestions.map((c) => (
-                          <option key={c} value={c} />
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
                         ))}
-                      </datalist>
+                      </select>
                     </label>
                     <label className="grid gap-1">
                       <span className="cb-muted text-xs font-semibold">Barrio</span>

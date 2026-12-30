@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Bell,
@@ -39,7 +39,9 @@ import {
   COLOMBIA_DEPARTMENTS,
   estimatePackageFromItems,
   fetchLiveShippingQuotes,
+  getCapitalForDepartment,
   getCitiesForDepartment,
+  normalizeCityForDepartment,
   normalizeDepartmentName,
   type CarrierQuote,
 } from "@/lib/shipping-quotes";
@@ -100,7 +102,6 @@ export function CartCheckoutSheet({
   const [paymentMethod, setPaymentMethod] = useState(PAYMENTS[0] ?? "Nequi");
   const [notes, setNotes] = useState("");
   const [err, setErr] = useState("");
-  const cityListId = useId();
 
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
@@ -213,7 +214,7 @@ export function CartCheckoutSheet({
           setShippingMessage(res.message);
         }
       }
-    }, 520);
+    }, 180);
 
     return () => {
       window.clearTimeout(timer);
@@ -718,14 +719,7 @@ export function CartCheckoutSheet({
                               onChange={(e) => {
                                 const nextDept = e.target.value;
                                 setDepartment(nextDept);
-                                if (nextDept === "Bogotá D.C.") {
-                                  setCity("Bogotá");
-                                } else {
-                                  const nextCities = getCitiesForDepartment(nextDept);
-                                  if (nextCities.length > 0 && !nextCities.some((c) => c.toLowerCase() === city.trim().toLowerCase())) {
-                                    setCity(nextCities[0]);
-                                  }
-                                }
+                                setCity(getCapitalForDepartment(nextDept));
                               }}
                             >
                               {COLOMBIA_DEPARTMENTS.map((d) => (
@@ -737,18 +731,17 @@ export function CartCheckoutSheet({
                           </label>
                           <label className="grid gap-1">
                             <span className="text-[11.5px] font-bold text-[#4b4f56]">Ciudad / Municipio *</span>
-                            <input
-                              list={cityListId}
-                              className="h-9 rounded-xl border border-black/15 px-3 text-xs font-medium outline-none focus:border-[#F75A01]"
-                              placeholder="Ej: Medellín, Cali, San Gil..."
-                              value={city}
+                            <select
+                              className="h-9 rounded-xl border border-black/15 bg-white px-2.5 text-xs font-semibold outline-none focus:border-[#F75A01]"
+                              value={normalizeCityForDepartment(department, city)}
                               onChange={(e) => setCity(e.target.value)}
-                            />
-                            <datalist id={cityListId}>
+                            >
                               {citySuggestions.map((c) => (
-                                <option key={c} value={c} />
+                                <option key={c} value={c}>
+                                  {c}
+                                </option>
                               ))}
-                            </datalist>
+                            </select>
                           </label>
                           <label className="grid gap-1">
                             <span className="text-[11.5px] font-bold text-[#4b4f56]">Barrio</span>

@@ -1,66 +1,102 @@
+import { COLOMBIA_DIVIPOLA, type ColombiaDepartmentData } from "@/lib/colombia-dane";
+
 export interface ColombiaDepartment {
   code: string; // Envia 2-digit state code
   name: string;
+  capital: string;
   cities: string[];
+  municipalities: ReadonlyArray<readonly [string, string]>;
 }
 
-export const COLOMBIA_DEPARTMENTS: ColombiaDepartment[] = [
-  { code: "SN", name: "Santander", cities: ["Bucaramanga", "Girón", "Floridablanca", "Piedecuesta", "Barrancabermeja", "San Gil", "Socorro", "Málaga", "Barbosa", "Lebrija"] },
-  { code: "DC", name: "Bogotá D.C.", cities: ["Bogotá"] },
-  { code: "AN", name: "Antioquia", cities: ["Medellín", "Bello", "Envigado", "Itagüí", "Sabaneta", "Rionegro", "Apartadó", "Turbo", "Caucasia", "La Estrella"] },
-  { code: "VC", name: "Valle del Cauca", cities: ["Cali", "Palmira", "Buenaventura", "Tuluá", "Cartago", "Buga", "Jamundí", "Yumbo"] },
-  { code: "AT", name: "Atlántico", cities: ["Barranquilla", "Soledad", "Malambo", "Sabanalarga", "Puerto Colombia"] },
-  { code: "CN", name: "Cundinamarca", cities: ["Soacha", "Chía", "Zipaquirá", "Facatativá", "Fusagasugá", "Girardot", "Mosquera", "Madrid", "Funza", "Cajicá"] },
-  { code: "BL", name: "Bolívar", cities: ["Cartagena", "Magangué", "Turbaco", "Arjona", "El Carmen de Bolívar"] },
-  { code: "NS", name: "Norte de Santander", cities: ["Cúcuta", "Ocaña", "Villa del Rosario", "Los Patios", "Pamplona"] },
-  { code: "RI", name: "Risaralda", cities: ["Pereira", "Dosquebradas", "Santa Rosa de Cabal", "La Virginia"] },
-  { code: "CL", name: "Caldas", cities: ["Manizales", "La Dorada", "Chinchiná", "Villamaría"] },
-  { code: "QU", name: "Quindío", cities: ["Armenia", "Calarcá", "Montenegro", "La Tebaida", "Quimbaya"] },
-  { code: "TO", name: "Tolima", cities: ["Ibagué", "Espinal", "Melgar", "Honda", "Mariquita"] },
-  { code: "ME", name: "Meta", cities: ["Villavicencio", "Acacías", "Granada", "Puerto López"] },
-  { code: "BY", name: "Boyacá", cities: ["Tunja", "Duitama", "Sogamoso", "Chiquinquirá", "Paipa"] },
-  { code: "HU", name: "Huila", cities: ["Neiva", "Pitalito", "Garzón", "La Plata"] },
-  { code: "MA", name: "Magdalena", cities: ["Santa Marta", "Ciénaga", "Fundación", "El Banco"] },
-  { code: "CE", name: "Cesar", cities: ["Valledupar", "Aguachica", "Agustín Codazzi", "Bosconia"] },
-  { code: "CO", name: "Córdoba", cities: ["Montería", "Lorica", "Sahagún", "Cereté", "Montelíbano"] },
-  { code: "SU", name: "Sucre", cities: ["Sincelejo", "Corozal", "San Marcos", "Tolú"] },
-  { code: "NA", name: "Nariño", cities: ["Pasto", "Ipiales", "Tumaco", "Túquerres"] },
-  { code: "CU", name: "Cauca", cities: ["Popayán", "Santander de Quilichao", "Puerto Tejada"] },
-  { code: "CS", name: "Casanare", cities: ["Yopal", "Aguazul", "Villanueva", "Paz de Ariporo"] },
-  { code: "LG", name: "La Guajira", cities: ["Riohacha", "Maicao", "Uribia", "Fonseca"] },
-  { code: "CA", name: "Caquetá", cities: ["Florencia", "San Vicente del Caguán"] },
-  { code: "AR", name: "Arauca", cities: ["Arauca", "Saravena", "Tame"] },
-  { code: "PU", name: "Putumayo", cities: ["Mocoa", "Puerto Asís", "Orito"] },
-  { code: "CH", name: "Chocó", cities: ["Quibdó", "Istmina"] },
-  { code: "SA", name: "San Andrés y Providencia", cities: ["San Andrés", "Providencia"] },
-  { code: "AM", name: "Amazonas", cities: ["Leticia"] },
-  { code: "GA", name: "Guaviare", cities: ["San José del Guaviare"] },
-  { code: "GU", name: "Guainía", cities: ["Inírida"] },
-  { code: "VA", name: "Vaupés", cities: ["Mitú"] },
-  { code: "VI", name: "Vichada", cities: ["Puerto Carreño"] },
-];
+export const COLOMBIA_DEPARTMENTS: ColombiaDepartment[] = COLOMBIA_DIVIPOLA.map((d: ColombiaDepartmentData) => ({
+  code: d.code,
+  name: d.name,
+  capital: d.capital,
+  cities: d.municipalities.map((m) => m[0]),
+  municipalities: d.municipalities,
+}));
 
-export function normalizeDepartmentName(raw: string): string {
-  const clean = (raw || "")
+function cleanKey(raw: string): string {
+  return (raw || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[.,]/g, " ")
+    .replace(/\s+/g, " ")
     .toLowerCase()
     .trim();
+}
+
+export function normalizeDepartmentName(raw: string): string {
+  const clean = cleanKey(raw);
   if (!clean) return "Santander";
-  if (clean.includes("bogot") || clean === "dc" || clean === "d.c.") return "Bogotá D.C.";
+  if (clean.includes("bogot") || clean === "dc" || clean === "d c") return "Bogotá D.C.";
   const match = COLOMBIA_DEPARTMENTS.find((d) => {
-    const dn = d.name
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
+    const dn = cleanKey(d.name);
     return dn === clean || d.code.toLowerCase() === clean || dn.startsWith(clean);
   });
-  return match ? match.name : raw.trim() || "Santander";
+  return match ? match.name : "Santander";
+}
+
+export function getDepartmentMeta(departmentName: string): ColombiaDepartment {
+  const normalized = normalizeDepartmentName(departmentName);
+  return COLOMBIA_DEPARTMENTS.find((d) => d.name === normalized) ?? COLOMBIA_DEPARTMENTS[0];
 }
 
 export function getCitiesForDepartment(departmentName: string): string[] {
-  const normalized = normalizeDepartmentName(departmentName);
-  return COLOMBIA_DEPARTMENTS.find((d) => d.name === normalized)?.cities ?? [];
+  return getDepartmentMeta(departmentName).cities;
+}
+
+export function getCapitalForDepartment(departmentName: string): string {
+  const meta = getDepartmentMeta(departmentName);
+  return meta.capital || meta.cities[0] || "";
+}
+
+/**
+ * Encuentra el municipio exacto dentro del departamento (insensible a tildes/mayúsculas)
+ * y retorna su nombre oficial, código DANE de 8 dígitos y código de departamento de Envia.com.
+ */
+export function resolveMunicipalityInDepartment(
+  departmentName: string,
+  cityName: string,
+): { name: string; dane8: string; stateCode: string; departmentName: string } | null {
+  const dept = getDepartmentMeta(departmentName);
+  const target = cleanKey(cityName);
+  if (!target) return null;
+
+  const exact = dept.municipalities.find(([name]) => cleanKey(name) === target);
+  if (exact) {
+    return {
+      name: exact[0],
+      dane8: `${exact[1]}000`,
+      stateCode: dept.code,
+      departmentName: dept.name,
+    };
+  }
+
+  // Alias comunes (ej: "Bogotá D.C." -> "Bogotá", "Cartagena de Indias" -> "Cartagena")
+  const partial = dept.municipalities.find(([name]) => {
+    const k = cleanKey(name);
+    return target.startsWith(k) || k.startsWith(target);
+  });
+  if (partial) {
+    return {
+      name: partial[0],
+      dane8: `${partial[1]}000`,
+      stateCode: dept.code,
+      departmentName: dept.name,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Normaliza el nombre de ciudad contra el catálogo del departamento para que el <select>
+ * siempre seleccione la opción correcta aunque un registro antiguo tenga texto sin tildes.
+ */
+export function normalizeCityForDepartment(departmentName: string, cityName: string): string {
+  const match = resolveMunicipalityInDepartment(departmentName, cityName);
+  return match ? match.name : getCapitalForDepartment(departmentName);
 }
 
 export interface ShippingQuoteItemInput {
@@ -96,7 +132,6 @@ export function estimatePackageFromItems(items: ShippingQuoteItemInput[]): Estim
     totalUnits += qty;
     totalValue += qty * unitPrice;
 
-    // Parse optional dimensions like "40 x 30 cm" or "18 cm"
     const dims = (it.dimensions || "").match(/\d+/g)?.map(Number).filter((n) => n >= 5 && n <= 120) ?? [];
     if (dims.length >= 2) {
       maxLen = Math.max(maxLen, Math.min(80, Math.max(dims[0], dims[1]) + 4));
@@ -124,11 +159,9 @@ export function estimatePackageFromItems(items: ShippingQuoteItemInput[]): Estim
     }
   }
 
-  // Caja protectora + burbuja + cartón
   const boxTareKg = 0.2;
   const weightKg = Math.max(1, Math.min(30, Math.ceil(estWeight + boxTareKg)));
 
-  // Altura crece suavemente según cantidad de piezas
   let heightCm = 10;
   if (totalUnits > 60) heightCm = 28;
   else if (totalUnits > 25) heightCm = 22;
@@ -161,8 +194,10 @@ export interface CarrierQuote {
 export interface ShippingQuoteRequest {
   originCity?: string;
   originDepartment?: string;
+  originDane?: string;
   destinationCity: string;
   destinationDepartment: string;
+  destinationDane?: string;
   weightKg: number;
   lengthCm: number;
   widthCm: number;
@@ -186,10 +221,30 @@ export async function fetchLiveShippingQuotes(
   signal?: AbortSignal,
 ): Promise<ShippingQuoteResponse> {
   try {
+    // Enriquecer automáticamente con códigos DANE oficiales del catálogo DIVIPOLA
+    const originResolved = resolveMunicipalityInDepartment(
+      payload.originDepartment || "Santander",
+      payload.originCity || "Girón",
+    );
+    const destResolved = resolveMunicipalityInDepartment(
+      payload.destinationDepartment,
+      payload.destinationCity,
+    );
+
+    const enrichedPayload: ShippingQuoteRequest = {
+      ...payload,
+      originCity: originResolved?.name || payload.originCity || "Girón",
+      originDepartment: originResolved?.departmentName || payload.originDepartment || "Santander",
+      originDane: payload.originDane || originResolved?.dane8,
+      destinationCity: destResolved?.name || payload.destinationCity,
+      destinationDepartment: destResolved?.departmentName || payload.destinationDepartment,
+      destinationDane: payload.destinationDane || destResolved?.dane8,
+    };
+
     const res = await fetch("/api/shipping/quote", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(enrichedPayload),
       signal,
     });
     const data = (await res.json()) as ShippingQuoteResponse;
