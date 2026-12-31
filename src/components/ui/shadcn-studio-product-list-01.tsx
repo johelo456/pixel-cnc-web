@@ -9,7 +9,7 @@ import { Separator as SeparatorPrimitive } from "@base-ui/react/separator";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
-import { Check, ShoppingCartIcon, Sparkles } from "lucide-react";
+import { Camera, Check, ShoppingCartIcon, Sparkles } from "lucide-react";
 
 // ---- Badge ----
 const badgeVariants = cva(
@@ -166,6 +166,7 @@ export type ProductItem = {
   saleTag?: string;
   badges: string[];
   hasRealPhoto?: boolean;
+  photoCount?: number;
 };
 
 type ProductProps = {
@@ -239,6 +240,13 @@ const ProductList = ({
               {product.hasRealPhoto && (
                 <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
                   <Sparkles className="size-2.5 text-amber-300" /> Foto real
+                </span>
+              )}
+
+              {/* Bottom-right multi-photo gallery counter */}
+              {product.photoCount && product.photoCount > 1 && (
+                <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+                  <Camera className="size-2.5" /> {product.photoCount}
                 </span>
               )}
 

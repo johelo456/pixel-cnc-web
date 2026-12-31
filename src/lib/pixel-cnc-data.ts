@@ -39,6 +39,7 @@ export interface CatalogProduct {
   quoteNote?: string;
   customQuote?: boolean;
   image: string;
+  gallery?: string[]; // Fotos adicionales del producto (hasta 8 fotos totales junto con image)
   realPhoto?: string;
   dimensions?: string;
   material?: string;

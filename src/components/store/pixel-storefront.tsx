@@ -285,9 +285,10 @@ export function PixelStorefront() {
           soldText: p.soldCount ? `${p.soldCount}+ vendidos` : undefined,
           saleTag: p.badge,
           hasRealPhoto: !!p.realPhoto,
+          photoCount: 1 + (p.gallery?.length || 0) + (p.realPhoto ? 1 : 0),
           badges: [
             hasMultiple ? `${p.variants!.length} tamaños` : p.category,
-            p.allowCustomText ? "Personalizable" : p.dimensions || "Corte láser",
+            p.allowCustomText ? "Personalizable" : p.dimensions || p.material || "Envío nacional",
           ],
         };
       }),

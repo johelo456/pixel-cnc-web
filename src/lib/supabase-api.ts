@@ -242,18 +242,32 @@ export async function fetchPublicStorefrontFromCloud(): Promise<{
   const [prodsRes, catsRes, setRes] = await Promise.all([
     sb.from("products").select("*").eq("active", true).order("sort_order", { ascending: true }),
     sb.from("categories").select("*").order("sort_order", { ascending: true }),
-    sb.from("store_settings").select("*").eq("id", "default").maybeSingle(),
+    sb.from("store_settings").select("*").in("id", ["default", "product_galleries"]),
   ]);
 
   if (prodsRes.error || catsRes.error) {
     return null; // Table not created yet -> gracefully fall back to local catalog
   }
 
-  const products = (prodsRes.data ?? []).map((r) => rowToProduct(r as DbRow));
+  const settingsRows = (setRes.data ?? []) as DbRow[];
+  const defaultRow = settingsRows.find((r) => String(r.id) === "default");
+  const galleriesRow = settingsRows.find((r) => String(r.id) === "product_galleries");
+  const galleriesMap =
+    galleriesRow?.sender && typeof galleriesRow.sender === "object" && !Array.isArray(galleriesRow.sender)
+      ? (galleriesRow.sender as Record<string, string[]>)
+      : {};
+
+  const products = (prodsRes.data ?? []).map((r) => {
+    const prod = rowToProduct(r as DbRow);
+    const extra = Array.isArray(galleriesMap[prod.id])
+      ? galleriesMap[prod.id].filter((u) => typeof u === "string" && u.trim() && u !== prod.image)
+      : [];
+    return extra.length > 0 ? { ...prod, gallery: extra } : prod;
+  });
   const categories = (catsRes.data ?? []).map((r) => String((r as DbRow).name));
   const sender =
-    setRes.data && (setRes.data as DbRow).sender && Object.keys((setRes.data as DbRow).sender as object).length > 0
-      ? { ...DEFAULT_SENDER, ...((setRes.data as DbRow).sender as Partial<SenderConfig>) }
+    defaultRow?.sender && Object.keys(defaultRow.sender as object).length > 0
+      ? { ...DEFAULT_SENDER, ...(defaultRow.sender as Partial<SenderConfig>) }
       : DEFAULT_SENDER;
 
   // If DB is brand new (empty before first admin login), show default catalog cleanly
@@ -331,7 +345,7 @@ export async function fetchAdminDataFromCloud(): Promise<AdminCloudLoadResult | 
     sb.from("customers").select("*").order("created_at", { ascending: false }),
     sb.from("products").select("*").order("sort_order", { ascending: true }),
     sb.from("categories").select("*").order("sort_order", { ascending: true }),
-    sb.from("store_settings").select("*").eq("id", "default").maybeSingle(),
+    sb.from("store_settings").select("*").in("id", ["default", "product_galleries"]),
   ]);
 
   if (
@@ -354,11 +368,24 @@ export async function fetchAdminDataFromCloud(): Promise<AdminCloudLoadResult | 
     return null;
   }
 
-  let products = (prodsRes.data ?? []).map((r) => rowToProduct(r as DbRow));
+  const settingsRows = (setRes.data ?? []) as DbRow[];
+  const settingsRow = settingsRows.find((r) => String(r.id) === "default") ?? null;
+  const galleriesRow = settingsRows.find((r) => String(r.id) === "product_galleries") ?? null;
+  const galleriesMap =
+    galleriesRow?.sender && typeof galleriesRow.sender === "object" && !Array.isArray(galleriesRow.sender)
+      ? (galleriesRow.sender as Record<string, string[]>)
+      : {};
+
+  let products = (prodsRes.data ?? []).map((r) => {
+    const prod = rowToProduct(r as DbRow);
+    const extra = Array.isArray(galleriesMap[prod.id])
+      ? galleriesMap[prod.id].filter((u) => typeof u === "string" && u.trim() && u !== prod.image)
+      : [];
+    return extra.length > 0 ? { ...prod, gallery: extra } : prod;
+  });
   let categories = (catsRes.data ?? []).map((r) => String((r as DbRow).name));
   const orders = (ordersRes.data ?? []).map((r) => rowToOrder(r as DbRow));
   const customers = (custRes.data ?? []).map((r) => rowToCustomer(r as DbRow));
-  const settingsRow = setRes.data as DbRow | null;
   let sender =
     settingsRow?.sender && Object.keys(settingsRow.sender as object).length > 0
       ? { ...DEFAULT_SENDER, ...(settingsRow.sender as Partial<SenderConfig>) }
@@ -417,12 +444,47 @@ export async function upsertProductCloud(p: CatalogProduct): Promise<void> {
   const sb = getSupabaseClient();
   if (!sb) return;
   await sb.from("products").upsert(productToRow(p, 0), { onConflict: "id" });
+
+  // Guardar galería adicional en store_settings (id = "product_galleries", cero migración SQL)
+  const cleanGallery = (p.gallery || []).filter((u) => typeof u === "string" && u.trim() && u !== p.image).slice(0, 9);
+  const { data } = await sb.from("store_settings").select("sender").eq("id", "product_galleries").maybeSingle();
+  const prevMap =
+    data && (data as DbRow).sender && typeof (data as DbRow).sender === "object" && !Array.isArray((data as DbRow).sender)
+      ? { ...((data as DbRow).sender as Record<string, string[]>) }
+      : {};
+  const hadEntry = p.id in prevMap;
+  if (cleanGallery.length > 0) {
+    prevMap[p.id] = cleanGallery;
+    await sb.from("store_settings").upsert(
+      { id: "product_galleries", sender: prevMap, theme: "light", palette: "mono", updated_at: new Date().toISOString() },
+      { onConflict: "id" },
+    );
+  } else if (hadEntry) {
+    delete prevMap[p.id];
+    await sb.from("store_settings").upsert(
+      { id: "product_galleries", sender: prevMap, theme: "light", palette: "mono", updated_at: new Date().toISOString() },
+      { onConflict: "id" },
+    );
+  }
 }
 
 export async function deleteProductCloud(id: string): Promise<void> {
   const sb = getSupabaseClient();
   if (!sb) return;
   await sb.from("products").delete().eq("id", id);
+
+  const { data } = await sb.from("store_settings").select("sender").eq("id", "product_galleries").maybeSingle();
+  const prevMap =
+    data && (data as DbRow).sender && typeof (data as DbRow).sender === "object" && !Array.isArray((data as DbRow).sender)
+      ? { ...((data as DbRow).sender as Record<string, string[]>) }
+      : {};
+  if (id in prevMap) {
+    delete prevMap[id];
+    await sb.from("store_settings").upsert(
+      { id: "product_galleries", sender: prevMap, theme: "light", palette: "mono", updated_at: new Date().toISOString() },
+      { onConflict: "id" },
+    );
+  }
 }
 
 export async function addCategoryCloud(name: string, sortOrder: number): Promise<void> {

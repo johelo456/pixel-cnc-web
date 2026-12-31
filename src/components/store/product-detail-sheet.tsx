@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Info,
   Minus,
@@ -29,14 +31,15 @@ interface ProductDetailSheetProps {
 export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailSheetProps) {
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState("");
-  const [showReal, setShowReal] = useState(false);
+  const [photoIndex, setPhotoIndex] = useState(0);
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
+  const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!product) return;
     setQty(1);
     setNote("");
-    setShowReal(false);
+    setPhotoIndex(0);
     setSelectedVariantId(product.variants?.[0]?.id ?? "");
   }, [product]);
 
@@ -70,8 +73,35 @@ export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailShe
 
   const primaryPhoto = activeVariant?.image || product?.image || "";
   const realPhoto = activeVariant?.realPhoto || product?.realPhoto || "";
-  const activeImg = showReal && realPhoto ? realPhoto : primaryPhoto;
+
+  const allPhotos = useMemo(() => {
+    const list: { src: string; isReal?: boolean }[] = [];
+    const seen = new Set<string>();
+    const push = (src?: string, isReal = false) => {
+      const clean = (src || "").trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ src: clean, isReal });
+    };
+    push(primaryPhoto, false);
+    if (product?.gallery) {
+      for (const g of product.gallery) push(g, false);
+    }
+    if (realPhoto) push(realPhoto, true);
+    return list;
+  }, [primaryPhoto, product?.gallery, realPhoto]);
+
+  const safePhotoIdx = allPhotos.length > 0 ? Math.min(photoIndex, allPhotos.length - 1) : 0;
+  const activePhotoObj = allPhotos[safePhotoIdx];
+  const activeImg = activePhotoObj?.src || primaryPhoto;
+  const realPhotoIdx = allPhotos.findIndex((p) => p.isReal);
+  const isShowingReal = realPhotoIdx >= 0 && safePhotoIdx === realPhotoIdx;
   const activeDimensions = activeVariant?.dimensions || product?.dimensions;
+
+  const goPhoto = (delta: number) => {
+    if (allPhotos.length <= 1) return;
+    setPhotoIndex((cur) => (cur + delta + allPhotos.length) % allPhotos.length);
+  };
 
   return (
     <AnimatePresence>
@@ -110,8 +140,21 @@ export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailShe
             </button>
 
             <div className="no-scrollbar flex-1 overflow-y-auto">
-              {/* Hero image + Presentación vs Foto real */}
-              <div className="relative aspect-[4/3.4] w-full bg-[#f5f5f4]">
+              {/* Hero image + Multi-photo carousel & Presentación vs Foto real */}
+              <div
+                className="relative aspect-[4/3.4] w-full select-none bg-[#f5f5f4]"
+                onTouchStart={(e) => {
+                  touchStartXRef.current = e.touches[0]?.clientX ?? null;
+                }}
+                onTouchEnd={(e) => {
+                  const startX = touchStartXRef.current;
+                  touchStartXRef.current = null;
+                  const endX = e.changedTouches[0]?.clientX;
+                  if (startX == null || endX == null || allPhotos.length <= 1) return;
+                  const dx = endX - startX;
+                  if (Math.abs(dx) > 36) goPhoto(dx < 0 ? 1 : -1);
+                }}
+              >
                 <img src={activeImg} alt={product.name} className="h-full w-full object-cover" />
 
                 {product.badge && (
@@ -120,22 +163,46 @@ export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailShe
                   </span>
                 )}
 
-                {realPhoto && (
+                {allPhotos.length > 1 && (
+                  <>
+                    <span className="absolute left-3.5 bottom-3 rounded-full bg-black/70 px-2.5 py-0.5 text-[11px] font-bold text-white backdrop-blur-md">
+                      {safePhotoIdx + 1} / {allPhotos.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => goPhoto(-1)}
+                      aria-label="Foto anterior"
+                      className="absolute left-2.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-white/88 text-[#14171a] shadow-md backdrop-blur-sm transition hover:bg-white cursor-pointer"
+                    >
+                      <ChevronLeft size={19} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goPhoto(1)}
+                      aria-label="Foto siguiente"
+                      className="absolute right-2.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-white/88 text-[#14171a] shadow-md backdrop-blur-sm transition hover:bg-white cursor-pointer"
+                    >
+                      <ChevronRight size={19} />
+                    </button>
+                  </>
+                )}
+
+                {realPhotoIdx >= 0 && (
                   <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/75 p-1 text-[11.5px] font-bold text-white backdrop-blur-md whitespace-nowrap">
                     <button
                       type="button"
-                      onClick={() => setShowReal(false)}
+                      onClick={() => setPhotoIndex(0)}
                       className={`whitespace-nowrap rounded-full px-3 py-1 transition cursor-pointer ${
-                        !showReal ? "bg-white text-[#14171a]" : "text-white/80 hover:text-white"
+                        !isShowingReal ? "bg-white text-[#14171a]" : "text-white/80 hover:text-white"
                       }`}
                     >
                       Presentación
                     </button>
                     <button
                       type="button"
-                      onClick={() => setShowReal(true)}
+                      onClick={() => setPhotoIndex(realPhotoIdx)}
                       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 transition cursor-pointer ${
-                        showReal ? "bg-[#F75A01] text-white" : "text-white/80 hover:text-white"
+                        isShowingReal ? "bg-[#F75A01] text-white" : "text-white/80 hover:text-white"
                       }`}
                     >
                       <Sparkles size={11} /> Foto real
@@ -143,6 +210,35 @@ export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailShe
                   </div>
                 )}
               </div>
+
+              {/* Thumbnail strip when product has 2+ photos */}
+              {allPhotos.length > 1 && (
+                <div className="no-scrollbar flex gap-2 overflow-x-auto border-b border-black/[0.06] bg-[#fafaf9] px-4 py-2.5">
+                  {allPhotos.map((ph, idx) => {
+                    const active = idx === safePhotoIdx;
+                    return (
+                      <button
+                        key={`${ph.src}-${idx}`}
+                        type="button"
+                        onClick={() => setPhotoIndex(idx)}
+                        aria-label={`Ver foto ${idx + 1}`}
+                        className={`relative h-14 w-14 flex-none overflow-hidden rounded-xl transition cursor-pointer ${
+                          active
+                            ? "ring-2 ring-[#F75A01] ring-offset-1"
+                            : "opacity-70 ring-1 ring-black/10 hover:opacity-100"
+                        }`}
+                      >
+                        <img src={ph.src} alt="" className="h-full w-full object-cover" />
+                        {ph.isReal && (
+                          <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[8.5px] font-extrabold uppercase text-white">
+                            Real
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Details body */}
               <div className="grid gap-4 p-4 sm:p-5">
@@ -196,7 +292,7 @@ export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailShe
                             type="button"
                             onClick={() => {
                               setSelectedVariantId(v.id);
-                              setShowReal(false);
+                              setPhotoIndex(0);
                             }}
                             className={`flex items-center gap-2.5 rounded-2xl p-2.5 text-left transition cursor-pointer ${
                               selected

@@ -6,9 +6,12 @@ import {
   BellRing,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   Flame,
+  ImagePlus,
   LayoutGrid,
   Lock,
   MapPin,
@@ -401,6 +404,11 @@ export function ProductsManager({
                       PROMO
                     </span>
                   )}
+                  {p.gallery && p.gallery.length > 0 && (
+                    <span className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-black/70 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                      <Camera size={9} /> {1 + p.gallery.length}
+                    </span>
+                  )}
                 </div>
 
                 <div className="min-w-0 flex-1">
@@ -584,8 +592,10 @@ function ProductEditorSheet({
   const [supplierLabel, setSupplierLabel] = useState("");
   const [allowedCarriers, setAllowedCarriers] = useState<string[]>([]);
   const [unitWeightText, setUnitWeightText] = useState("");
+  const [urlInput, setUrlInput] = useState("");
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
   const realFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -601,22 +611,113 @@ function ProductEditorSheet({
       setSupplierLabel(r?.supplierLabel || "");
       setAllowedCarriers(Array.isArray(r?.allowedCarriers) ? r.allowedCarriers : []);
       setUnitWeightText(r?.weightKg && r.weightKg > 0 ? String(r.weightKg) : "");
+      setUrlInput("");
       setErr("");
       setQuickCat("");
     }
   }, [initial, initialShippingRule, isNew]);
 
+  const MAX_PRODUCT_PHOTOS = 8;
+
+  const getDraftPhotos = (d: CatalogProduct): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (u?: string) => {
+      const clean = (u || "").trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      out.push(clean);
+    };
+    add(d.image);
+    for (const g of d.gallery || []) add(g);
+    return out;
+  };
+
+  const applyDraftPhotos = (photos: string[]) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const unique = Array.from(new Set(photos.map((u) => u.trim()).filter(Boolean))).slice(0, MAX_PRODUCT_PHOTOS);
+      if (unique.length === 0) {
+        return { ...prev, image: "/images/logo_pixel_cnc_hd.png", gallery: undefined };
+      }
+      return {
+        ...prev,
+        image: unique[0],
+        gallery: unique.length > 1 ? unique.slice(1) : undefined,
+      };
+    });
+  };
+
   const handleUpload = async (file: File | undefined, field: "image" | "realPhoto") => {
     if (!file || !draft) return;
     setUploading(true);
+    setErr("");
     try {
       const url = await uploadProductImageSmart(file);
-      setDraft({ ...draft, [field]: url });
+      if (field === "realPhoto") {
+        setDraft((prev) => (prev ? { ...prev, realPhoto: url } : prev));
+      } else {
+        const current = getDraftPhotos(draft);
+        const rest = current.slice(1).filter((u) => u !== url);
+        applyDraftPhotos([url, ...rest]);
+      }
     } catch {
       setErr("No se pudo procesar la imagen. Intenta con otra foto JPG o PNG.");
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleUploadMultiPhotos = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || !draft) return;
+    const current = getDraftPhotos(draft);
+    const isDefaultPlaceholder =
+      current.length === 1 &&
+      (current[0] === "/images/productos/rosa_mama/01_tamanos.jpg" ||
+        current[0] === "/images/logo_pixel_cnc_hd.png") &&
+      isNew;
+    const base = isDefaultPlaceholder ? [] : current;
+    const remainingSlots = Math.max(0, MAX_PRODUCT_PHOTOS - base.length);
+    if (remainingSlots === 0) {
+      setErr(`Máximo ${MAX_PRODUCT_PHOTOS} fotos por producto. Elimina alguna para agregar otra.`);
+      return;
+    }
+    const files = Array.from(fileList).slice(0, remainingSlots);
+    setUploading(true);
+    setErr("");
+    try {
+      const uploaded = await Promise.all(files.map((f) => uploadProductImageSmart(f)));
+      applyDraftPhotos([...base, ...uploaded]);
+    } catch {
+      setErr("No se pudieron procesar algunas imágenes. Intenta con JPG, PNG o WebP.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const moveDraftPhoto = (idx: number, delta: number) => {
+    if (!draft) return;
+    const list = getDraftPhotos(draft);
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= list.length) return;
+    const copy = [...list];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, moved);
+    applyDraftPhotos(copy);
+  };
+
+  const setDraftCoverPhoto = (idx: number) => {
+    if (!draft || idx <= 0) return;
+    const list = getDraftPhotos(draft);
+    const copy = [...list];
+    const [picked] = copy.splice(idx, 1);
+    applyDraftPhotos([picked, ...copy]);
+  };
+
+  const removeDraftPhoto = (idx: number) => {
+    if (!draft) return;
+    const list = getDraftPhotos(draft);
+    applyDraftPhotos(list.filter((_, i) => i !== idx));
   };
 
   const handleUploadVariantPhoto = async (variantId: string, file: File | undefined) => {
@@ -761,53 +862,193 @@ function ProductEditorSheet({
             </div>
 
             <div className="cb-scroll grid flex-1 content-start gap-5 overflow-y-auto p-5">
-              {/* 1. Foto del producto */}
+              {/* 1. Fotos del producto (Galería múltiple hasta 8 fotos) */}
               <section className="grid gap-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">1. Fotos del producto</h3>
-                <div className="flex flex-wrap items-center gap-3.5">
-                  <div className="relative h-24 w-24 flex-none overflow-hidden rounded-2xl bg-[var(--cb-well)] ring-1 ring-[var(--cb-line-2)]">
-                    <img src={draft.image} alt="Vista previa" className="h-full w-full object-cover" />
-                  </div>
-                  <div className="grid flex-1 gap-2 min-w-[200px]">
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleUpload(e.target.files?.[0], "image")}
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="cb-btn cb-btn-sm"
-                        onClick={() => fileRef.current?.click()}
-                        disabled={uploading}
-                      >
-                        <Camera size={14} /> {uploading ? "Subiendo..." : "Subir foto principal"}
-                      </button>
-                      <input
-                        ref={realFileRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => handleUpload(e.target.files?.[0], "realPhoto")}
-                      />
-                      <button
-                        type="button"
-                        className="cb-btn cb-btn-ghost cb-btn-sm"
-                        onClick={() => realFileRef.current?.click()}
-                      >
-                        <Sparkles size={13} /> {draft.realPhoto ? "Cambiar foto real" : "+ Foto real sin editar"}
-                      </button>
-                    </div>
-                    <input
-                      className="cb-input h-9 text-xs"
-                      placeholder="O pega la ruta/URL de imagen (/images/productos/...)"
-                      value={draft.image}
-                      onChange={(e) => setDraft({ ...draft, image: e.target.value })}
-                    />
-                  </div>
-                </div>
+                {(() => {
+                  const photos = getDraftPhotos(draft);
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wider cb-muted">
+                            1. Fotos del producto ({photos.length}/{MAX_PRODUCT_PHOTOS})
+                          </h3>
+                          <p className="cb-faint text-[11px]">
+                            Puedes seleccionar varias fotos a la vez. La primera es la portada en la tienda.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <input
+                            ref={galleryRef}
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => {
+                              void handleUploadMultiPhotos(e.target.files);
+                              e.target.value = "";
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="cb-btn cb-btn-sm cb-btn-ink"
+                            onClick={() => galleryRef.current?.click()}
+                            disabled={uploading || photos.length >= MAX_PRODUCT_PHOTOS}
+                          >
+                            <ImagePlus size={14} /> {uploading ? "Subiendo..." : "Subir fotos"}
+                          </button>
+                          <input
+                            ref={realFileRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              void handleUpload(e.target.files?.[0], "realPhoto");
+                              e.target.value = "";
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="cb-btn cb-btn-ghost cb-btn-sm"
+                            onClick={() => realFileRef.current?.click()}
+                            disabled={uploading}
+                          >
+                            <Sparkles size={13} /> {draft.realPhoto ? "Cambiar foto real" : "+ Foto real"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Thumbnail gallery grid */}
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                        {photos.map((url, idx) => (
+                          <div
+                            key={`${url}-${idx}`}
+                            className={`group relative aspect-square overflow-hidden rounded-2xl bg-[var(--cb-well)] ring-1 ${
+                              idx === 0 ? "ring-2 ring-[#F75A01]" : "ring-[var(--cb-line-2)]"
+                            }`}
+                          >
+                            <img src={url} alt={`Foto ${idx + 1}`} className="h-full w-full object-cover" />
+                            {idx === 0 ? (
+                              <span className="absolute left-1.5 top-1.5 rounded-full bg-[#F75A01] px-2 py-0.5 text-[9.5px] font-extrabold text-white shadow">
+                                Portada
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setDraftCoverPhoto(idx)}
+                                title="Usar como foto portada"
+                                className="absolute left-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[9.5px] font-bold text-white backdrop-blur-sm hover:bg-[#F75A01]"
+                              >
+                                Portada
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeDraftPhoto(idx)}
+                              aria-label={`Eliminar foto ${idx + 1}`}
+                              className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-black/70 text-white hover:bg-red-600"
+                            >
+                              <X size={12} />
+                            </button>
+                            {photos.length > 1 && (
+                              <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => moveDraftPhoto(idx, -1)}
+                                  aria-label="Mover foto a la izquierda"
+                                  className="grid h-6 w-6 place-items-center rounded-full bg-black/65 text-white disabled:opacity-30 hover:bg-black"
+                                >
+                                  <ChevronLeft size={13} />
+                                </button>
+                                <span className="rounded-full bg-black/60 px-1.5 py-px text-[9.5px] font-bold text-white">
+                                  {idx + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={idx === photos.length - 1}
+                                  onClick={() => moveDraftPhoto(idx, 1)}
+                                  aria-label="Mover foto a la derecha"
+                                  className="grid h-6 w-6 place-items-center rounded-full bg-black/65 text-white disabled:opacity-30 hover:bg-black"
+                                >
+                                  <ChevronRight size={13} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+
+                        {photos.length < MAX_PRODUCT_PHOTOS && (
+                          <button
+                            type="button"
+                            disabled={uploading}
+                            onClick={() => galleryRef.current?.click()}
+                            className="cb-well flex aspect-square flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-[var(--cb-line-2)] text-center text-[11px] font-semibold cb-muted transition hover:border-[#F75A01] hover:text-[#F75A01]"
+                          >
+                            <Plus size={18} />
+                            <span>{uploading ? "Subiendo..." : "Añadir fotos"}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Optional paste URL + replace cover */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            void handleUpload(e.target.files?.[0], "image");
+                            e.target.value = "";
+                          }}
+                        />
+                        <input
+                          className="cb-input h-9 flex-1 text-xs"
+                          placeholder="O pega URL de otra foto y pulsa +"
+                          value={urlInput}
+                          onChange={(e) => setUrlInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && urlInput.trim()) {
+                              e.preventDefault();
+                              applyDraftPhotos([...photos, urlInput.trim()]);
+                              setUrlInput("");
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={!urlInput.trim() || photos.length >= MAX_PRODUCT_PHOTOS}
+                          onClick={() => {
+                            if (!urlInput.trim()) return;
+                            applyDraftPhotos([...photos, urlInput.trim()]);
+                            setUrlInput("");
+                          }}
+                          className="cb-btn cb-btn-sm px-3"
+                          title="Agregar foto por URL"
+                        >
+                          <Plus size={14} /> Añadir URL
+                        </button>
+                      </div>
+
+                      {draft.realPhoto && (
+                        <div className="cb-well flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <img src={draft.realPhoto} alt="Foto real" className="h-9 w-9 rounded-lg object-cover" />
+                            <span className="truncate font-semibold">Foto real sin editar activa</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDraft({ ...draft, realPhoto: undefined })}
+                            className="cb-muted text-[11px] font-bold hover:text-[var(--cb-down)]"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </section>
 
               {/* 2. Información y Categoría */}
