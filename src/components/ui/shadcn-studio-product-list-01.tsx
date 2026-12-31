@@ -301,10 +301,21 @@ const ProductList = ({
                   <div className="min-w-0">
                     {product.isQuote ? (
                       <div className="flex flex-col leading-tight">
-                        <span className="text-[10px] font-bold uppercase text-[#F75A01]">Cotizar · Desde</span>
-                        <span className="text-[16px] sm:text-[18px] font-extrabold tracking-tight text-foreground">
-                          {formatCop(product.price)}
-                        </span>
+                        {product.price > 0 ? (
+                          <>
+                            <span className="text-[10px] font-bold uppercase text-[#F75A01]">Cotizar · Desde</span>
+                            <span className="text-[16px] sm:text-[18px] font-extrabold tracking-tight text-foreground">
+                              {formatCop(product.price)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[10px] font-bold uppercase text-[#F75A01]">Bajo pedido</span>
+                            <span className="text-[14.5px] sm:text-[15.5px] font-extrabold tracking-tight text-foreground">
+                              Consultar precio
+                            </span>
+                          </>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-col leading-tight">

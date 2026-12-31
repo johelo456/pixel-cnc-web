@@ -255,10 +255,17 @@ export function ProductDetailSheet({ product, onClose, onAdd }: ProductDetailShe
 
                   <div className="text-right flex-none">
                     {product.pricingMode === "quote" ? (
-                      <>
-                        <span className="block text-[10.5px] font-bold uppercase text-[#F75A01]">Cotizar · Desde</span>
-                        <span className="text-[24px] font-extrabold leading-none">{cop(baseRetailPrice)}</span>
-                      </>
+                      baseRetailPrice > 0 ? (
+                        <>
+                          <span className="block text-[10.5px] font-bold uppercase text-[#F75A01]">Cotizar · Desde</span>
+                          <span className="text-[24px] font-extrabold leading-none">{cop(baseRetailPrice)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="block text-[10.5px] font-bold uppercase text-[#F75A01]">Bajo pedido</span>
+                          <span className="text-[18px] font-extrabold leading-none">Consultar precio</span>
+                        </>
+                      )
                     ) : (
                       <>
                         <div className="flex items-baseline justify-end gap-1.5">

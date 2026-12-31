@@ -161,7 +161,8 @@ export function ProductsManager({
   toast,
 }: ProductsManagerProps) {
   const [catFilter, setCatFilter] = useState<string>("Todas");
-  const [styleFilter, setStyleFilter] = useState<"all" | DisplayStyle>("all");
+  const [styleFilter, setStyleFilter] = useState<"all" | DisplayStyle | "unpriced">("all");
+  const [visibleLimit, setVisibleLimit] = useState(36);
   const [q, setQ] = useState("");
   const [newCatName, setNewCatName] = useState("");
   const [showNewCat, setShowNewCat] = useState(false);
@@ -204,9 +205,20 @@ export function ProductsManager({
   const filtered = products.filter(
     (p) =>
       (catFilter === "Todas" || p.category === catFilter) &&
-      (styleFilter === "all" || p.displayStyle === styleFilter) &&
-      (!q.trim() || `${p.name} ${p.category} ${p.badge || ""}`.toLowerCase().includes(q.trim().toLowerCase())),
+      (styleFilter === "all" ||
+        (styleFilter === "unpriced" ? minRetailPrice(p) <= 0 : p.displayStyle === styleFilter)) &&
+      (!q.trim() ||
+        `${p.name} ${p.category} ${p.badge || ""} ${p.material || ""} ${p.description || ""}`
+          .toLowerCase()
+          .includes(q.trim().toLowerCase())),
   );
+
+  useEffect(() => {
+    setVisibleLimit(36);
+  }, [catFilter, styleFilter, q]);
+
+  const unpricedCount = products.filter((p) => minRetailPrice(p) <= 0).length;
+  const visibleItems = filtered.slice(0, visibleLimit);
 
   const promoCount = products.filter((p) => p.displayStyle === "promo" && p.active !== false).length;
   const featuredCount = products.filter((p) => p.displayStyle === "featured" && p.active !== false).length;
@@ -342,6 +354,7 @@ export function ProductsManager({
           {(
             [
               ["all", "Todos los formatos"],
+              ...(unpricedCount > 0 ? ([["unpriced", `Sin precio (${unpricedCount})`]] as const) : []),
               ["promo", "Promos naranja"],
               ["featured", "Fichas estrella"],
               ["grid", "Cuadrícula Temu"],
@@ -384,21 +397,21 @@ export function ProductsManager({
 
       {/* Products list grid */}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {filtered.map((p) => {
+        {visibleItems.map((p) => {
           const styleInfo = DISPLAY_STYLE_META[p.displayStyle];
           const StyleIcon = styleInfo.icon;
           const hidden = p.active === false;
+          const retail = minRetailPrice(p);
           return (
             <motion.article
               key={p.id}
-              layout
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               className={`cb-pane flex flex-col gap-3 p-3.5 transition-opacity ${hidden ? "opacity-55" : ""}`}
             >
               <div className="flex gap-3">
                 <div className="relative h-20 w-20 flex-none overflow-hidden rounded-2xl bg-[var(--cb-well)]">
-                  <img src={p.image} alt={p.name} className="h-full w-full object-cover" />
+                  <img src={p.image} alt={p.name} loading="lazy" className="h-full w-full object-cover" />
                   {p.displayStyle === "promo" && (
                     <span className="absolute bottom-1 left-1 rounded-md bg-[#F75A01] px-1.5 py-0.5 text-[9.5px] font-extrabold text-white shadow">
                       PROMO
@@ -434,11 +447,13 @@ export function ProductsManager({
 
                   <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
                     {p.pricingMode === "quote" ? (
-                      <span className="font-bold text-[#c93e00]">Cotizable · desde {cop(minRetailPrice(p))}</span>
+                      <span className="font-bold text-[#c93e00]">
+                        {retail > 0 ? `Cotizable · desde ${cop(retail)}` : "Sin precio · Por cotizar"}
+                      </span>
                     ) : (
                       <>
                         <b className="text-[14px]">
-                          {p.variants && p.variants.length > 1 ? `Desde ${cop(minRetailPrice(p))}` : cop(minRetailPrice(p))}
+                          {p.variants && p.variants.length > 1 ? `Desde ${cop(retail)}` : cop(retail)}
                         </b>
                         {(() => {
                           const w = minWholesaleInfo(p);
@@ -525,6 +540,18 @@ export function ProductsManager({
           );
         })}
       </div>
+
+      {visibleItems.length < filtered.length && (
+        <div className="flex justify-center pt-2">
+          <button
+            type="button"
+            className="cb-btn"
+            onClick={() => setVisibleLimit((n) => n + 36)}
+          >
+            Mostrar más productos ({visibleItems.length} de {filtered.length})
+          </button>
+        </div>
+      )}
 
       {!filtered.length && (
         <div className="cb-pane cb-muted grid place-items-center gap-1.5 py-12 text-center">
